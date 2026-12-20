@@ -8,8 +8,8 @@ namespace hm::orbis {
 // and which one is not known, so both are attempted. Returns how many hooks are live (0..2).
 //
 // `runtime` must live for the rest of the process (a game thread can be inside a detour at any moment, so the
-// object is never destroyed). It may be inactive: the hooks then pass straight through, which is what
-// `hook_selftest` uses to prove the hook layer without a Move source.
+// object is never destroyed). It may be inactive (Move source not started yet, or move_enabled = off): the hooks
+// then pass straight through, and a runtime with a lazy start armed starts its Move source from the hook.
 [[nodiscard]] int InstallPadHooks(Runtime* runtime);
 
 // Detours stay installed as pass-through (nothing here can prove no thread is inside them), but stop touching

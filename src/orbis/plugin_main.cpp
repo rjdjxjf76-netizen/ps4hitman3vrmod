@@ -106,37 +106,43 @@ hm::Config LoadConfig() {
 }
 
 // true = the plugin is in a defined, intended state (running, or disabled by the user).
+//
+// plugin_load runs while the game is still booting, so it does as little as it can: read the config, make sure the
+// pad library is loaded, install the pad hooks. Everything Move-related (loading libSceMove, UserService,
+// sceMoveInit) is armed here but only runs later, from the game's pad reads, after config.moveStartDelayMs.
+// Each stage writes a log line first, so the last line in the log file names the stage a crash happened in.
 bool Load() {
     hm::SetLogSink(&LogLine);
     hm::Logf("hitman3_move 1.00 starting");
 
-    EnsurePadLibraryLoaded();
     const hm::Config config = LoadConfig();
+    hm::Logf("stage 1: config read (enabled=%d move_enabled=%d)", config.enabled ? 1 : 0, config.moveEnabled ? 1 : 0);
+    if (!config.enabled) {
+        hm::Logf("disabled in config (enabled = off): nothing installed");
+        return true;
+    }
 
     hm::orbis::MoveSourceOptions moveOptions;
     moveOptions.userId = config.moveUserId;
     moveOptions.sensorLog = config.sensorLog;
     hm::orbis::ConfigureMoveSource(moveOptions);
-
     g_runtime = new (g_runtimeStorage) hm::Runtime(config, hm::orbis::GetMoveSource());
 
-    if (!config.enabled) {
-        hm::Logf("disabled in config, nothing installed");
-        return true;
-    }
+    hm::Logf("stage 2: loading libScePad");
+    EnsurePadLibraryLoaded();
 
-    const bool moveReady = g_runtime->Start();
-    if (!moveReady && !config.hookSelfTest) {
-        hm::Logf("Move source unavailable and hook_selftest is off: nothing installed");
-        return false;
-    }
-    if (!moveReady) hm::Logf("hook_selftest: installing pad hooks as pass-through");
-
+    hm::Logf("stage 3: installing the pad hooks");
     if (hm::orbis::InstallPadHooks(g_runtime) == 0) {
         hm::Logf("no pad hook could be installed");
         return false;
     }
-    hm::Logf("running (move %s)", moveReady ? "active" : "inactive, pass-through");
+
+    if (g_runtime->ArmLazyStart()) {
+        hm::Logf("stage 4: Move start armed, it runs %d ms after the game's first pad read", config.moveStartDelayMs);
+    } else {
+        hm::Logf("move_enabled = off: pad hooks only, the Move source will not be started");
+    }
+    hm::Logf("plugin_load done");
     return true;
 }
 

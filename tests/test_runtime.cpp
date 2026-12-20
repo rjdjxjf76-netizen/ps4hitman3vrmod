@@ -384,3 +384,148 @@ TEST(runtime_stop_is_idempotent_and_passes_through_afterwards) {
     CHECK(!rig.runtime->active());
     CHECK(!rig.runtime->OverlayFor(5, true, 10000).has_value());
 }
+
+namespace {
+
+Config LazyConfig(std::int32_t delayMs) {
+    Config cfg;
+    cfg.moveStartDelayMs = delayMs;
+    return cfg;
+}
+
+constexpr std::uint64_t kMs = 1000;
+
+}  // namespace
+
+TEST(runtime_lazy_start_does_nothing_before_the_first_pad_read) {
+    Rig rig = MakeRig(LazyConfig(3000));
+    CHECK(rig.runtime->ArmLazyStart());
+    CHECK(!rig.fake->started);  // arming touches no Move code
+    CHECK(!rig.runtime->active());
+}
+
+TEST(runtime_lazy_start_waits_for_the_delay_after_the_first_pad_read) {
+    Rig rig = MakeRig(LazyConfig(3000));
+    CHECK(rig.runtime->ArmLazyStart());
+
+    const std::uint64_t t0 = 50'000 * kMs;  // the game's first read happens well into the process
+    CHECK(!rig.runtime->OverlayFor(1, true, t0).has_value());
+    CHECK(!rig.runtime->OverlayFor(1, true, t0 + 1000 * kMs).has_value());
+    CHECK(!rig.runtime->OverlayFor(1, true, t0 + 2999 * kMs).has_value());
+    CHECK(!rig.fake->started);
+
+    // The read that crosses the delay starts the source; that read itself is still a pass-through only if the start
+    // failed, so just check the state afterwards.
+    (void)rig.runtime->OverlayFor(1, true, t0 + 3000 * kMs);
+    CHECK(rig.fake->started);
+    CHECK(rig.runtime->active());
+    CHECK(rig.runtime->OverlayFor(1, true, t0 + 3010 * kMs).has_value());
+}
+
+TEST(runtime_lazy_start_with_zero_delay_starts_on_the_second_read) {
+    Rig rig = MakeRig(LazyConfig(0));
+    CHECK(rig.runtime->ArmLazyStart());
+    CHECK(!rig.runtime->OverlayFor(1, true, 0).has_value());  // time 0 must not be mistaken for "not scheduled"
+    CHECK(!rig.fake->started);
+    (void)rig.runtime->OverlayFor(1, true, 10);
+    CHECK(rig.fake->started);
+    CHECK(rig.runtime->active());
+}
+
+TEST(runtime_lazy_start_retries_a_failing_source_a_limited_number_of_times) {
+    Rig rig = MakeRig(LazyConfig(1000));
+    rig.fake->startResult = false;
+    CHECK(rig.runtime->ArmLazyStart());
+
+    int starts = 0;
+    std::uint64_t now = 100 * kMs;
+    for (int i = 0; i < 400; ++i) {  // 40 seconds of pad reads at 100 ms
+        rig.fake->started = false;
+        (void)rig.runtime->OverlayFor(1, true, now);
+        if (rig.fake->started) ++starts;
+        now += 100 * kMs;
+    }
+    CHECK(starts == Runtime::kLazyMaxAttempts);
+    CHECK(!rig.runtime->active());
+    CHECK(!rig.runtime->OverlayFor(1, true, now).has_value());
+}
+
+TEST(runtime_lazy_start_spaces_the_attempts_by_the_retry_interval) {
+    Rig rig = MakeRig(LazyConfig(0));
+    rig.fake->startResult = false;
+    CHECK(rig.runtime->ArmLazyStart());
+
+    std::uint64_t now = 1000;
+    (void)rig.runtime->OverlayFor(1, true, now);  // schedules
+    now += 1;
+    int starts = 0;
+    auto read = [&](std::uint64_t at) {
+        rig.fake->started = false;
+        (void)rig.runtime->OverlayFor(1, true, at);
+        if (rig.fake->started) ++starts;
+    };
+    read(now);  // attempt 1
+    CHECK(starts == 1);
+    read(now + Runtime::kLazyRetryUs - 1);
+    CHECK(starts == 1);  // too early
+    read(now + Runtime::kLazyRetryUs);
+    CHECK(starts == 2);
+}
+
+TEST(runtime_lazy_start_stops_trying_after_a_success) {
+    Rig rig = MakeRig(LazyConfig(0));
+    CHECK(rig.runtime->ArmLazyStart());
+    (void)rig.runtime->OverlayFor(1, true, 100);
+    (void)rig.runtime->OverlayFor(1, true, 200);
+    CHECK(rig.runtime->active());
+    rig.runtime->Stop();
+    CHECK(rig.fake->stops == 1);
+
+    rig.fake->started = false;  // a late read after Stop() must not bring the source back
+    for (std::uint64_t t = 300; t < 300 + 3 * Runtime::kLazyRetryUs; t += 1000000) (void)rig.runtime->OverlayFor(1, true, t);
+    CHECK(!rig.fake->started);
+    CHECK(!rig.runtime->active());
+}
+
+TEST(runtime_stop_cancels_a_pending_lazy_start) {
+    Rig rig = MakeRig(LazyConfig(1000));
+    CHECK(rig.runtime->ArmLazyStart());
+    (void)rig.runtime->OverlayFor(1, true, 100);
+    rig.runtime->Stop();
+    (void)rig.runtime->OverlayFor(1, true, 100 + 10 * Runtime::kLazyRetryUs);
+    CHECK(!rig.fake->started);
+    CHECK(rig.fake->stops == 0);
+}
+
+TEST(runtime_move_enabled_off_never_starts_the_source) {
+    Config cfg;
+    cfg.moveEnabled = false;
+    cfg.moveStartDelayMs = 0;
+    Rig rig = MakeRig(cfg);
+    CHECK(!rig.runtime->ArmLazyStart());
+    CHECK(!rig.runtime->Start());
+    for (std::uint64_t t = 0; t < 20'000'000; t += 500'000) CHECK(!rig.runtime->OverlayFor(1, true, t).has_value());
+    CHECK(!rig.fake->started);
+    CHECK(rig.fake->polls == 0);
+}
+
+TEST(runtime_disabled_config_cannot_arm_a_lazy_start) {
+    Config cfg;
+    cfg.enabled = false;
+    cfg.moveStartDelayMs = 0;
+    Rig rig = MakeRig(cfg);
+    CHECK(!rig.runtime->ArmLazyStart());
+    (void)rig.runtime->OverlayFor(1, true, 0);
+    (void)rig.runtime->OverlayFor(1, true, 100);
+    CHECK(!rig.fake->started);
+}
+
+TEST(runtime_lazy_start_runs_even_when_the_pad_is_not_connected_yet) {
+    Rig rig = MakeRig(LazyConfig(0));
+    CHECK(rig.runtime->ArmLazyStart());
+    (void)rig.runtime->OverlayFor(1, false, 100);
+    (void)rig.runtime->OverlayFor(1, false, 200);
+    CHECK(rig.fake->started);
+    CHECK(rig.runtime->active());
+    CHECK(!rig.runtime->OverlayFor(1, false, 300).has_value());  // still nothing injected into a disconnected pad
+}

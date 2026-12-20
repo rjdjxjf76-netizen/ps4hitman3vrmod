@@ -179,11 +179,31 @@ TEST(ini_warning_list_is_bounded) {
     CHECK(r.warnings[0].line == 2);
 }
 
-TEST(ini_hook_selftest_flag) {
-    CHECK(!ParseConfig("").config.hookSelfTest);
+TEST(ini_old_hook_selftest_key_is_accepted_and_ignored) {
     const ParseResult r = ParseConfig("[general]\nhook_selftest = on\n");
     CHECK(r.warningCount == 0);
-    CHECK(r.config.hookSelfTest);
+    const ParseResult bad = ParseConfig("[general]\nhook_selftest = maybe\n");
+    CHECK(bad.warningCount == 1);
+}
+
+TEST(ini_move_enabled_and_start_delay) {
+    const Config defaults = ParseConfig("").config;
+    CHECK(defaults.moveEnabled);
+    CHECK(defaults.moveStartDelayMs == 3000);
+
+    const ParseResult r = ParseConfig("[general]\nmove_enabled = off\nmove_start_delay_ms = 0\n");
+    CHECK(r.warningCount == 0);
+    CHECK(!r.config.moveEnabled);
+    CHECK(r.config.moveStartDelayMs == 0);
+
+    const ParseResult hi = ParseConfig("[general]\nmove_start_delay_ms = 60000\n");
+    CHECK(hi.warningCount == 0 && hi.config.moveStartDelayMs == 60000);
+
+    for (const char* bad : {"60001", "-1", "abc", "1.5", ""}) {
+        const ParseResult r2 = ParseConfig(std::string("[general]\nmove_start_delay_ms = ") + bad + "\n");
+        CHECK(r2.warningCount == 1);
+        CHECK(r2.config.moveStartDelayMs == 3000);
+    }
 }
 
 TEST(ini_locomotion_defaults_are_the_documented_ones) {

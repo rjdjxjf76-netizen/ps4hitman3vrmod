@@ -12,7 +12,7 @@ game sees:
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 153 tests pass (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 164 tests pass (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
@@ -89,14 +89,27 @@ GoldHEN 2.3 or newer with plugin loading enabled in the GoldHEN menu.
 
 ## First run, in this order
 
-**1. Prove the hook layer.** Set `hook_selftest = on` in `[general]`, start the game, open
-`/data/GoldHEN/hitman3_move.log`. For each of `scePadReadState` and `scePadRead` you should see
-`<name> at 0x..., first bytes: ...` and then `<name> hooked (x64|x32 ...)` or `<name> not hooked: <reason>`. After the
-game reads the pad, `first <name> call: ...` appears. Success is at least one `hooked` line and a `first ... call`
-line for the function the game really uses, with the game behaving exactly as before. If a function says
-`not hooked`, send me its `first bytes:` line and the reason. Then set `hook_selftest = off`.
+**0. If the game crashes at launch**, find the stage. Edit `/data/GoldHEN/hitman3_move.ini`, start the game each time,
+and note crash / no crash:
 
-**2. Check the Move reader.** Set `sensor_debug = on`, switch on the Move(s), start the game. Expected log lines:
+| Setting in `[general]` | What is active | If it still crashes |
+|---|---|---|
+| `enabled = off` | Only the plugin file loading and reading the INI. | The `.prx` itself (or GoldHEN plugin loading) is the problem, not my logic. |
+| `enabled = on`, `move_enabled = off` | Plus the libScePad load and the pad hooks, as pass-through. | The pad hook is the problem. |
+| `enabled = on`, `move_enabled = on` | Plus the Move source, which starts `move_start_delay_ms` after the first pad read. | The Move part is the problem; try a larger delay. |
+
+Whatever the result, `/data/GoldHEN/hitman3_move.log` is written one line at a time and survives a crash. Its last
+line names the stage: `stage 1` config read, `stage 2` libScePad load, `stage 3` pad hooks, `stage 4` Move armed,
+`starting the Move source (attempt ...)` when the Move part runs. Send me that file.
+
+**1. Check the hook layer.** Start the game and open the log. For each of `scePadReadState` and `scePadRead` you
+should see `<name> at 0x..., first bytes: ...` and then `<name> hooked (x64|x32 ...)` or `<name> not hooked: <reason>`.
+After the game reads the pad, `first <name> call: ...` appears. Success is at least one `hooked` line and a
+`first ... call` line for the function the game really uses, with the game behaving exactly as before. If a function
+says `not hooked`, send me its `first bytes:` line and the reason.
+
+**2. Check the Move reader.** Set `sensor_debug = on`, switch on the Move(s), start the game. The Move lines appear
+about `move_start_delay_ms` after the first pad read. Expected log lines:
 
 - `libSceMove loaded (module N)`, `Move user id 0x...`, then `Move slot 0 opened (handle N)`.
 - If the load or an export fails, the line names it. `already opened (probably by the game)` means the game holds
@@ -204,8 +217,8 @@ The PS Move has no PS button in the data libSceMove reports, so there is no `btn
     cmake -S . -B build -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK
     cmake --build build && ./build/hm_tests
 
-Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 139
-instead of 153.
+Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 150
+instead of 164.
 
 ## Pad layout provenance
 

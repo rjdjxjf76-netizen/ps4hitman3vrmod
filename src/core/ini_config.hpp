@@ -15,7 +15,8 @@ namespace hm {
 struct Config {
     bool enabled = true;
     bool injectAllHandles = false;  // false: inject only into the first pad handle that reads as connected
-    bool hookSelfTest = false;      // install the pad hooks even without a Move source, to prove the hook layer
+    bool moveEnabled = true;        // false: install the pad hooks as pass-through and never start the Move source
+    std::int32_t moveStartDelayMs = 3000;  // the Move source starts this long after the game's first pad read
     AxisMap orientationAxes{};      // raw Move sensor axes -> internal coordinate system (identity = UNVERIFIED)
     std::int32_t moveUserId = -1;   // user id to open the Move controllers for; -1 = ask the system for the initial user
     bool swapMoves = false;         // true: the second Move the system lists is the primary (aim + fire) one

@@ -416,7 +416,15 @@ ParseResult ParseConfig(std::string_view text) {
                 bool ok = true;
                 if (key == "enabled") ok = ParseBool(value, cfg.enabled);
                 else if (key == "inject_all_handles") ok = ParseBool(value, cfg.injectAllHandles);
-                else if (key == "hook_selftest") ok = ParseBool(value, cfg.hookSelfTest);
+                else if (key == "move_enabled") ok = ParseBool(value, cfg.moveEnabled);
+                else if (key == "hook_selftest") {  // old key: the hooks are always installed now, so it has no effect
+                    bool ignored = false;
+                    ok = ParseBool(value, ignored);
+                } else if (key == "move_start_delay_ms") {
+                    std::int32_t ms = 0;
+                    ok = ParseInt32Strict(value, ms) && ms >= 0 && ms <= 60000;
+                    if (ok) cfg.moveStartDelayMs = ms;
+                }
                 else if (key == "orientation_axes") ok = ParseAxisMap(value, cfg.orientationAxes);
                 else if (key == "sensor_debug") ok = ParseBool(value, cfg.sensorLog);
                 else if (key == "swap_moves") ok = ParseBool(value, cfg.swapMoves);
