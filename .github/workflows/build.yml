@@ -48,6 +48,13 @@ jobs:
       - name: List what the plugin imports (for checking against the console's libraries)
         run: llvm-nm -u out/hitman3_move.elf | sort
 
+      # Fails the build if my notification struct differs from the toolchain's own (layout facts, syntax-only compile).
+      - name: Check the notification struct against the toolchain headers
+        run: |
+          clang++ --target=x86_64-pc-freebsd12-elf -fsyntax-only -std=gnu++20 -fno-exceptions -fno-rtti \
+            -isysroot "$OO_PS4_TOOLCHAIN" -isystem "$OO_PS4_TOOLCHAIN/include" -isystem "$OO_PS4_TOOLCHAIN/include/c++/v1" \
+            tools/check_notify_abi.cpp
+
       # Facts for checking the plugin against the toolchain (read in the run log, not shipped).
       - name: Inspect the linked ELF and the toolchain's notification struct
         run: |
@@ -55,8 +62,8 @@ jobs:
           grep -rn "OrbisNotificationRequest\|sceKernelSendNotificationRequest" "$OO_PS4_TOOLCHAIN/include" SDK/include | head -20 || true
           f=$(grep -rln "struct OrbisNotificationRequest\|OrbisNotificationRequest;" "$OO_PS4_TOOLCHAIN/include" SDK/include | head -1)
           if [ -n "$f" ]; then
-            echo "=== definition in $f"
-            grep -n -B2 -A24 "typedef struct OrbisNotificationRequest\|struct OrbisNotificationRequest {" "$f" | head -60 || true
+            echo "=== struct in $f"
+            sed -n 260,312p "$f" || true
           fi
           echo "=== readelf: header, sections, dynamic (hitman3_move.elf)"
           llvm-readelf -h -S -d out/hitman3_move.elf || true
