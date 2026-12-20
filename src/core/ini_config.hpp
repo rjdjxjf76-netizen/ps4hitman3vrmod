@@ -1,0 +1,52 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+#include "math3d.hpp"
+#include "move_pad_map.hpp"
+#include "swing.hpp"
+#include "fusion.hpp"
+
+namespace hm {
+
+struct Config {
+    bool enabled = true;
+    bool injectAllHandles = false;  // false: inject only into the first pad handle that reads as connected
+    bool hookSelfTest = false;      // install the pad hooks even without a Move source, to prove the hook layer
+    AxisMap orientationAxes{};      // raw Move sensor axes -> internal coordinate system (identity = UNVERIFIED)
+    std::int32_t moveUserId = -1;   // user id to open the Move controllers for; -1 = ask the system for the initial user
+    bool sensorLog = false;         // log the raw Move sensor values about once per second (for checking axes)
+    FusionSettings fusion{};
+    SwingSettings swing{};
+    std::array<ControllerProfile, 2> profiles{DefaultPrimaryProfile(), DefaultSecondaryProfile()};
+};
+
+struct ConfigWarning {
+    int line = 0;
+    char text[112] = {};
+};
+
+// Fixed capacity on purpose: the PS4 plugin links no C++ runtime library, so no std::string / std::vector here.
+struct ParseResult {
+    static constexpr std::size_t kMaxWarnings = 16;
+
+    Config config;
+    std::array<ConfigWarning, kMaxWarnings> warnings{};
+    std::size_t warningCount = 0;     // entries filled in `warnings`
+    std::size_t warningsDropped = 0;  // further problems that did not fit
+};
+
+// Never fails: bad lines are reported as warnings and the default (or clamped) value is kept.
+[[nodiscard]] ParseResult ParseConfig(std::string_view text);
+
+// The number grammar the INI uses: [+-] digits [. digits] [(e|E) [+-] digits]. Whole string must match,
+// result must be finite. Pure and locale independent (no strtof).
+[[nodiscard]] bool ParseFloatStrict(std::string_view text, float& out);
+
+// [+-] decimal digits, whole string, must fit in int32. Pure and locale independent.
+[[nodiscard]] bool ParseInt32Strict(std::string_view text, std::int32_t& out);
+
+}  // namespace hm

@@ -1,0 +1,183 @@
+// The only file that touches the GoldHEN Detour API.
+//
+// How the pieces were checked: this file compiles (syntax only) against the real GoldHEN_Plugins_SDK headers and
+// the OpenOrbis headers; the byte-level decisions it relies on are in prologue_plan.cpp and are unit-tested
+// against the SDK's own disassembler. Whether it hooks libScePad correctly on a console has NOT been run.
+//
+// Assumptions that are mine, not verified:
+//   - scePadReadState returns 0 on success; scePadRead returns the number of entries read (> 0) on success
+//     (this is how GoldHEN's gamepad_helper plugin treats both).
+//   - For scePadRead the overlay is applied to every returned entry, whatever their time order.
+//   - The addresses of scePadReadState / scePadRead taken through the -lScePad import are the real function
+//     addresses inside libScePad (gamepad_helper hooks the same two symbols this way).
+
+#include "pad_hooks.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#include <orbis/libkernel.h>
+
+#include "Detour.h"
+#include "Utilities.h"
+
+#include "log.hpp"
+#include "pad_abi.hpp"
+#include "pad_apply.hpp"
+#include "platform_io.hpp"
+#include "prologue_plan.hpp"
+
+// Resolved through the -lScePad import library at plugin load, same as gamepad_helper.
+extern "C" {
+std::int32_t scePadReadState(std::int32_t handle, hm::orbis::PadData* data);
+std::int32_t scePadRead(std::int32_t handle, hm::orbis::PadData* data, std::int32_t count);
+}
+
+namespace hm::orbis {
+
+namespace {
+
+constexpr std::int32_t kMaxEntries = 64;  // OpenOrbis ORBIS_PAD_MAX_DATA_NUM is 0x40
+
+struct HookSlot {
+    Detour detour;
+    const char* name;
+    bool installed;
+    std::atomic<bool> seenFirstCall;
+};
+
+// Constant-initialized: no global constructor has to run for these.
+HookSlot g_readState = {{}, "scePadReadState", false, {false}};
+HookSlot g_read = {{}, "scePadRead", false, {false}};
+
+std::atomic<Runtime*> g_runtime{nullptr};
+std::atomic<bool> g_loggedUnset{false};
+std::atomic<bool> g_loggedFirstOverlay{false};
+
+constexpr hm::PadBitTable kBits = MakePadBitTable();
+constexpr hm::StickPolicy kPolicy{};
+
+using ReadStateFn = std::int32_t (*)(std::int32_t, PadData*);
+using ReadFn = std::int32_t (*)(std::int32_t, PadData*, std::int32_t);
+
+void NoteFirstCall(HookSlot& slot, std::int32_t handle, std::int32_t result, const PadData* data) {
+    if (slot.seenFirstCall.exchange(true)) return;
+    hm::Logf("first %s call: handle=%d result=%d connected=%d buttons=0x%x", slot.name, static_cast<int>(handle),
+             static_cast<int>(result), data != nullptr ? static_cast<int>(data->connected) : -1,
+             data != nullptr ? static_cast<unsigned>(data->buttons) : 0u);
+}
+
+void Inject(std::int32_t handle, PadData* entries, std::int32_t count) {
+    Runtime* const runtime = g_runtime.load(std::memory_order_acquire);
+    if (runtime == nullptr || entries == nullptr || count <= 0) return;
+    if (count > kMaxEntries) count = kMaxEntries;
+
+    const auto overlay = runtime->OverlayFor(handle, entries[0].connected != 0, NowMicroseconds());
+    if (!overlay) return;
+
+    if (!g_loggedFirstOverlay.exchange(true)) hm::Logf("first overlay applied (handle %d)", static_cast<int>(handle));
+
+    for (std::int32_t i = 0; i < count; ++i) {
+        if ((entries[i].buttons & padbit::kIntercepted) != 0) continue;  // the system owns the pad right now
+        const hm::ApplyReport report = hm::ApplyOverlay(entries[i], *overlay, kBits, kPolicy);
+        if (report.unsetButtons != 0 && !g_loggedUnset.exchange(true)) {
+            hm::Logf("pad bit table has unset buttons, mask 0x%x", static_cast<unsigned>(report.unsetButtons));
+        }
+    }
+}
+
+std::int32_t ReadStateHook(std::int32_t handle, PadData* data) {
+    const std::int32_t result = Detour_Stub(&g_readState.detour, ReadStateFn, handle, data);
+    NoteFirstCall(g_readState, handle, result, data);
+    if (result == 0) Inject(handle, data, 1);
+    return result;
+}
+
+std::int32_t ReadHook(std::int32_t handle, PadData* data, std::int32_t count) {
+    const std::int32_t result = Detour_Stub(&g_read.detour, ReadFn, handle, data, count);
+    NoteFirstCall(g_read, handle, result, data);
+    if (result > 0) Inject(handle, data, result);
+    return result;
+}
+
+// No fault protection: function entry points of a loaded module are readable.
+bool ReadCode(void* /*context*/, std::uint64_t address, std::uint8_t* out, std::size_t count) {
+    std::memcpy(out, reinterpret_cast<const void*>(address), count);
+    return true;
+}
+
+void FormatHex(const std::uint8_t* bytes, std::size_t count, char* out, std::size_t outSize) {
+    std::size_t used = 0;
+    out[0] = '\0';
+    for (std::size_t i = 0; i < count && used + 4 <= outSize; ++i) {
+        used += static_cast<std::size_t>(std::snprintf(out + used, outSize - used, "%02x ", bytes[i]));
+    }
+}
+
+bool InstallSlot(HookSlot& slot, std::uint64_t function, void* hook) {
+    std::uint8_t original[kPlanWindow];
+    ReadCode(nullptr, function, original, sizeof(original));
+
+    char hex[16 * 3 + 1];
+    FormatHex(original, 16, hex, sizeof(hex));
+    hm::Logf("%s at %p, first bytes: %s", slot.name, reinterpret_cast<void*>(function), hex);
+
+    const HookChoice choice = ChooseHook(function, CodeReader{nullptr, &ReadCode});
+    if (choice.mode == HookMode::None) {
+        hm::Logf("%s not hooked: %s", slot.name, choice.reason);
+        return false;
+    }
+
+    Detour_Construct(&slot.detour, choice.mode == HookMode::X64 ? DetourMode_x64 : DetourMode_x32);
+    void* const stub = Detour_DetourFunction(&slot.detour, function, hook);
+    if (stub == nullptr) {
+        hm::Logf("%s not hooked: the SDK refused (mode %s)", slot.name, choice.mode == HookMode::X64 ? "x64" : "x32");
+        return false;
+    }
+
+    if (!choice.chained && slot.detour.Mode == DetourMode_x32) {
+        // The SDK writes jmp rel32 to a malloc'd trampoline and truncates the offset without checking the range.
+        const std::int64_t distance = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(slot.detour.TrampolinePtr)) -
+                                      (static_cast<std::int64_t>(function) + 5);
+        if (distance < INT32_MIN || distance > INT32_MAX) {
+            // Put the original bytes back ourselves: the SDK's own restore copies the wrong length in x32 mode.
+            // The stub stays mapped, so a thread that already jumped into the hook can still call through.
+            sceKernelMprotect(reinterpret_cast<void*>(function), choice.stolen, VM_PROT_ALL);
+            std::memcpy(reinterpret_cast<void*>(function), original, choice.stolen);
+            hm::Logf("%s hook rolled back: trampoline is %lld bytes away, beyond +-2 GiB", slot.name,
+                     static_cast<long long>(distance));
+            return false;
+        }
+    }
+
+    std::uint8_t after[16];
+    ReadCode(nullptr, reinterpret_cast<std::uint64_t>(slot.detour.FunctionPtr), after, sizeof(after));
+    FormatHex(after, 16, hex, sizeof(hex));
+    hm::Logf("%s hooked (%s%s), stub %p, bytes now: %s", slot.name, choice.mode == HookMode::X64 ? "x64" : "x32",
+             choice.chained ? ", chained" : "", stub, hex);
+    slot.installed = true;
+    return true;
+}
+
+}  // namespace
+
+int InstallPadHooks(Runtime* runtime) {
+    g_runtime.store(runtime, std::memory_order_release);
+
+    int installed = 0;
+    if (InstallSlot(g_readState, reinterpret_cast<std::uint64_t>(&scePadReadState), reinterpret_cast<void*>(&ReadStateHook))) {
+        ++installed;
+    }
+    if (InstallSlot(g_read, reinterpret_cast<std::uint64_t>(&scePadRead), reinterpret_cast<void*>(&ReadHook))) {
+        ++installed;
+    }
+    if (installed == 0) g_runtime.store(nullptr, std::memory_order_release);
+    hm::Logf("pad hooks live: %d of 2", installed);
+    return installed;
+}
+
+void DeactivatePadHooks() { g_runtime.store(nullptr, std::memory_order_release); }
+
+}  // namespace hm::orbis

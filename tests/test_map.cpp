@@ -1,0 +1,201 @@
+#include <limits>
+
+#include "move_pad_map.hpp"
+#include "test_framework.hpp"
+#include "test_util.hpp"
+
+using namespace hm;
+using namespace testutil;
+
+namespace {
+
+MoveSample Sample(std::uint16_t buttons, float trigger, Quat orientation = YawPitch(0.0f, 0.0f)) {
+    MoveSample s;
+    s.connected = true;
+    s.buttons = buttons;
+    s.trigger = trigger;
+    s.orientation = orientation;
+    s.orientationValid = true;
+    return s;
+}
+
+bool Pressed(const PadOverlay& o, PadButton b) { return (o.pressMask & PadButtonBit(b)) != 0; }
+
+}  // namespace
+
+TEST(map_face_buttons_and_start_follow_the_profile) {
+    const ControllerProfile p = DefaultPrimaryProfile();
+    ControllerRuntime rt;
+    const PadOverlay o = BuildOverlay(
+        Sample(MoveButtonBit(MoveButton::Cross) | MoveButtonBit(MoveButton::Start), 0.0f), p, rt, 0.016f);
+    CHECK(Pressed(o, PadButton::Cross));
+    CHECK(Pressed(o, PadButton::Options));
+    CHECK(!Pressed(o, PadButton::Circle));
+}
+
+TEST(map_trigger_sets_analog_always_and_digital_past_threshold) {
+    const ControllerProfile p = DefaultPrimaryProfile();  // trigger -> R2, threshold 0.8
+    ControllerRuntime rt;
+
+    const PadOverlay light = BuildOverlay(Sample(0, 0.5f), p, rt, 0.016f);
+    CHECK(light.r2Active);
+    CHECK_NEAR(light.r2, 0.5, 1e-6);
+    CHECK(!Pressed(light, PadButton::R2));
+
+    const PadOverlay full = BuildOverlay(Sample(0, 0.9f), p, rt, 0.016f);
+    CHECK(Pressed(full, PadButton::R2));
+    CHECK(!full.l2Active);
+}
+
+TEST(map_trigger_ignores_garbage_values) {
+    const ControllerProfile p = DefaultPrimaryProfile();
+    ControllerRuntime rt;
+    const PadOverlay nan = BuildOverlay(Sample(0, std::numeric_limits<float>::quiet_NaN()), p, rt, 0.016f);
+    CHECK_NEAR(nan.r2, 0.0, 0.0);
+    const PadOverlay big = BuildOverlay(Sample(0, 7.0f), p, rt, 0.016f);
+    CHECK_NEAR(big.r2, 1.0, 0.0);
+}
+
+TEST(map_recenter_fires_once_per_press_and_is_not_forwarded) {
+    const ControllerProfile p = DefaultPrimaryProfile();  // Select = recenter
+    ControllerRuntime rt;
+    const std::uint16_t select = MoveButtonBit(MoveButton::Select);
+
+    const PadOverlay first = BuildOverlay(Sample(select, 0.0f), p, rt, 0.016f);
+    CHECK(first.recentered);
+    CHECK(first.pressMask == 0);
+
+    const PadOverlay held = BuildOverlay(Sample(select, 0.0f), p, rt, 0.016f);
+    CHECK(!held.recentered);
+
+    (void)BuildOverlay(Sample(0, 0.0f), p, rt, 0.016f);
+    const PadOverlay again = BuildOverlay(Sample(select, 0.0f), p, rt, 0.016f);
+    CHECK(again.recentered);
+}
+
+TEST(map_recenter_makes_current_pose_neutral) {
+    ControllerProfile p = DefaultPrimaryProfile();
+    p.aim = Plain();
+    ControllerRuntime rt;
+    (void)BuildOverlay(Sample(0, 0.0f, YawPitch(0.0f, 0.0f)), p, rt, 0.016f);
+
+    const PadOverlay off = BuildOverlay(Sample(0, 0.0f, YawPitch(20.0f, 0.0f)), p, rt, 0.016f);
+    CHECK(off.stick.x > 0.3f);
+
+    const PadOverlay centered = BuildOverlay(
+        Sample(MoveButtonBit(MoveButton::Select), 0.0f, YawPitch(20.0f, 0.0f)), p, rt, 0.016f);
+    CHECK_NEAR(centered.stick.x, 0.0, 1e-4);
+}
+
+TEST(map_disconnected_controller_contributes_nothing_and_resets_state) {
+    const ControllerProfile p = DefaultPrimaryProfile();
+    ControllerRuntime rt;
+    (void)BuildOverlay(Sample(MoveButtonBit(MoveButton::Cross), 0.0f), p, rt, 0.016f);
+    CHECK(rt.prevButtons != 0);
+
+    MoveSample gone;
+    gone.connected = false;
+    gone.buttons = 0xFFFF;
+    const PadOverlay o = BuildOverlay(gone, p, rt, 0.016f);
+    CHECK(o.pressMask == 0);
+    CHECK(!o.stickActive && !o.l2Active && !o.r2Active);
+    CHECK(rt.prevButtons == 0);
+    CHECK(!rt.aim.hasReference);
+}
+
+TEST(map_bad_orientation_disables_stick_but_keeps_buttons) {
+    const ControllerProfile p = DefaultPrimaryProfile();
+    ControllerRuntime rt;
+    MoveSample s = Sample(MoveButtonBit(MoveButton::Cross), 0.0f);
+    s.orientation = Quat{0, 0, 0, 3};
+    const PadOverlay o = BuildOverlay(s, p, rt, 0.016f);
+    CHECK(!o.stickActive);
+    CHECK(Pressed(o, PadButton::Cross));
+
+    s.orientation = YawPitch(0.0f, 0.0f);
+    s.orientationValid = false;
+    CHECK(!BuildOverlay(s, p, rt, 0.016f).stickActive);
+}
+
+TEST(map_secondary_profile_has_no_aim_by_default) {
+    const ControllerProfile p = DefaultSecondaryProfile();
+    ControllerRuntime rt;
+    const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(MoveButton::Move), 1.0f), p, rt, 0.016f);
+    CHECK(!o.stickActive);
+    CHECK(Pressed(o, PadButton::L1));
+    CHECK(Pressed(o, PadButton::L2));
+    CHECK(o.l2Active);
+}
+
+TEST(map_combine_merges_both_controllers) {
+    PadOverlay a;
+    a.pressMask = PadButtonBit(PadButton::Cross);
+    a.r2Active = true;
+    a.r2 = 0.3f;
+    a.stickActive = true;
+    a.stick = {0.2f, 0.0f};
+
+    PadOverlay b;
+    b.pressMask = PadButtonBit(PadButton::L1);
+    b.r2Active = true;
+    b.r2 = 0.7f;
+    b.stickActive = true;
+    b.stick = {0.0f, -0.6f};
+    b.recentered = true;
+
+    const PadOverlay c = Combine(a, b);
+    CHECK(Pressed(c, PadButton::Cross) && Pressed(c, PadButton::L1));
+    CHECK_NEAR(c.r2, 0.7, 1e-6);
+    CHECK_NEAR(c.stick.y, -0.6, 1e-6);
+    CHECK(c.recentered);
+    CHECK(!c.l2Active);
+
+    CHECK(!Combine(PadOverlay{}, PadOverlay{}).stickActive);
+}
+
+TEST(map_name_tables_round_trip) {
+    for (std::size_t i = 0; i < kMoveButtonCount; ++i) {
+        const auto b = static_cast<MoveButton>(i);
+        const auto parsed = ParseMoveButton(Name(b));
+        CHECK(parsed.has_value() && *parsed == b);
+    }
+    for (std::size_t i = 0; i < kPadButtonCount; ++i) {
+        const auto b = static_cast<PadButton>(i);
+        const auto parsed = ParsePadButton(Name(b));
+        CHECK(parsed.has_value() && *parsed == b);
+    }
+    CHECK(!ParsePadButton("nonsense").has_value());
+}
+
+TEST(map_combine_keeps_the_larger_walk_value) {
+    PadOverlay a;
+    a.walkActive = true;
+    a.walkForward = 0.3f;
+    PadOverlay b;
+    b.walkActive = true;
+    b.walkForward = 0.7f;
+    const PadOverlay c = Combine(a, b);
+    CHECK(c.walkActive);
+    CHECK_NEAR(c.walkForward, 0.7, 1e-6);
+
+    const PadOverlay none = Combine(PadOverlay{}, PadOverlay{});
+    CHECK(!none.walkActive);
+
+    PadOverlay stale;  // an inactive overlay's leftover value must not leak through
+    stale.walkActive = false;
+    stale.walkForward = 0.9f;
+    const PadOverlay d = Combine(stale, a);
+    CHECK_NEAR(d.walkForward, 0.3, 1e-6);
+}
+
+TEST(map_build_overlay_never_produces_a_walk_value) {
+    // Walking comes from the runtime, which sees both hands; a single controller's overlay has none.
+    const ControllerProfile p = DefaultPrimaryProfile();
+    ControllerRuntime rt;
+    MoveSample s;
+    s.connected = true;
+    s.gyro = {0.0f, 20.0f, 0.0f};
+    s.imuValid = true;
+    const PadOverlay o = BuildOverlay(s, p, rt, 0.01f);
+    CHECK(!o.walkActive);
+}

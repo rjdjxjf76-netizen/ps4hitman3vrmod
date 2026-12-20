@@ -1,0 +1,100 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+#include "aim.hpp"
+#include "fusion.hpp"
+#include "math3d.hpp"
+#include "swing.hpp"
+
+namespace hm {
+
+// The bit/enum layouts below are this project's own abstract layouts. The platform adapters translate
+// SDK values to and from them, so nothing in src/core depends on SDK constants.
+
+// The physical PS Move has no PS button in the data libSceMove reports; the T button is handled as the analog trigger.
+enum class MoveButton : std::uint8_t { Select, Start, Triangle, Circle, Cross, Square, Move };
+inline constexpr std::size_t kMoveButtonCount = 7;
+
+enum class PadButton : std::uint8_t {
+    Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Options, TouchPad, Up, Right, Down, Left
+};
+inline constexpr std::size_t kPadButtonCount = 16;
+
+constexpr std::uint16_t MoveButtonBit(MoveButton b) { return static_cast<std::uint16_t>(1u << static_cast<unsigned>(b)); }
+constexpr std::uint32_t PadButtonBit(PadButton b) { return 1u << static_cast<unsigned>(b); }
+inline constexpr std::uint16_t kAllMoveButtons = static_cast<std::uint16_t>((1u << kMoveButtonCount) - 1u);
+
+[[nodiscard]] std::string_view Name(MoveButton b);
+[[nodiscard]] std::string_view Name(PadButton b);
+[[nodiscard]] std::optional<MoveButton> ParseMoveButton(std::string_view lowerCase);
+[[nodiscard]] std::optional<PadButton> ParsePadButton(std::string_view lowerCase);
+
+enum class ActionKind : std::uint8_t { None, Pad, Recenter };
+
+struct Action {
+    ActionKind kind = ActionKind::None;
+    PadButton pad = PadButton::Cross;  // only meaningful when kind == Pad
+};
+
+enum class TriggerTarget : std::uint8_t { None, L2, R2 };
+
+struct ControllerProfile {
+    std::array<Action, kMoveButtonCount> buttons{};
+    TriggerTarget trigger = TriggerTarget::None;
+    float triggerDigitalThreshold = 0.8f;  // UNCALIBRATED: analog level at which the digital L2/R2 bit is also set
+    bool aimEnabled = false;
+    AimSettings aim{};
+};
+
+// Defaults are routine choices, not checked against the game's own binding screen.
+[[nodiscard]] ControllerProfile DefaultPrimaryProfile();
+[[nodiscard]] ControllerProfile DefaultSecondaryProfile();
+
+// What a MoveSource reports. `accel`/`gyro` are the raw sensor readings in the controller's own axes and units
+// (G, rad/s); the runtime maps them into the internal coordinate system and fuses them into `orientation`
+// before BuildOverlay sees the sample. BuildOverlay itself only looks at `orientation`.
+struct MoveSample {
+    bool connected = false;
+    std::uint16_t buttons = 0;  // bit i set = MoveButton i is down
+    float trigger = 0.0f;       // 0..1
+    Vec3 accel{};               // raw, G
+    Vec3 gyro{};                // raw, rad/s
+    bool imuValid = false;      // accel and gyro were read completely and are finite
+    Quat orientation{};         // output of the fusion step, in the internal coordinate system
+    bool orientationValid = false;
+};
+
+struct PadOverlay {
+    std::uint32_t pressMask = 0;  // bit i set = PadButton i should read as pressed
+    bool l2Active = false;
+    float l2 = 0.0f;
+    bool r2Active = false;
+    float r2 = 0.0f;
+    bool stickActive = false;
+    Vec2 stick{};  // right stick, normalized, +x right, +y up
+    bool walkActive = false;
+    float walkForward = 0.0f;  // left stick forward deflection, 0..1 (only the forward axis; strafing stays the pad's)
+    bool recentered = false;
+};
+
+struct ControllerRuntime {
+    AimState aim{};
+    FusionState fusion{};
+    SwingState swing{};
+    std::uint16_t prevButtons = 0;
+};
+
+// A disconnected sample contributes nothing and resets the per-controller state.
+[[nodiscard]] PadOverlay BuildOverlay(const MoveSample& sample, const ControllerProfile& profile,
+                                      ControllerRuntime& runtime, float dtSeconds);
+
+// Buttons OR together, triggers take the larger value, the stick with the larger magnitude wins, the larger
+// forward walk value wins.
+[[nodiscard]] PadOverlay Combine(const PadOverlay& a, const PadOverlay& b);
+
+}  // namespace hm

@@ -1,0 +1,60 @@
+# Builds out/hitman3_move.prx on GitHub's servers, so no PS4 toolchain has to be installed locally.
+#
+# The steps copy what GoldHEN's own CI does (GoldHEN_Plugins_SDK .github/workflows/build_lib.yml and the plugin
+# repository's CI.yml): download the OpenOrbis toolchain release, install llvm and lld, build the SDK library, then
+# `make`. NOT RUN by me: I cannot run GitHub Actions from where this was written. If a step fails, the log of that
+# step is what to send me.
+#
+# Use: put the project in a GitHub repository (push, or "Run workflow" on the Actions tab). When the run is green,
+# open it and download the artifact "hitman3_move" (it holds hitman3_move.prx and the sample INI).
+
+name: Build hitman3_move.prx
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this plugin
+        uses: actions/checkout@v4
+
+      - name: Checkout GoldHEN Plugins SDK
+        uses: actions/checkout@v4
+        with:
+          repository: GoldHEN/GoldHEN_Plugins_SDK
+          path: SDK
+
+      - name: Install LLVM and lld
+        run: sudo apt-get update && sudo apt-get install -y clang llvm lld
+
+      - name: Download OpenOrbis toolchain
+        run: |
+          curl -sL https://github.com/illusion0001/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain.tar.gz | tar xz -C ./
+          echo "OO_PS4_TOOLCHAIN=$GITHUB_WORKSPACE/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
+          echo "GOLDHEN_SDK=$GITHUB_WORKSPACE/SDK" >> $GITHUB_ENV
+
+      - name: Build the GoldHEN SDK library
+        working-directory: SDK
+        run: make
+
+      - name: Build the plugin
+        run: make
+
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: hitman3_move
+          path: |
+            out/hitman3_move.prx
+            config/hitman3_move.ini
+          if-no-files-found: error
+
+      # After the upload on purpose: a failing host test still leaves you the .prx to look at.
+      - name: Host tests (AddressSanitizer + UBSan)
+        run: |
+          cmake -S . -B build-host -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK="$GOLDHEN_SDK"
+          cmake --build build-host -j
+          ./build-host/hm_tests
