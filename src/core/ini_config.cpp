@@ -419,6 +419,7 @@ ParseResult ParseConfig(std::string_view text) {
                 else if (key == "hook_selftest") ok = ParseBool(value, cfg.hookSelfTest);
                 else if (key == "orientation_axes") ok = ParseAxisMap(value, cfg.orientationAxes);
                 else if (key == "sensor_debug") ok = ParseBool(value, cfg.sensorLog);
+                else if (key == "swap_moves") ok = ParseBool(value, cfg.swapMoves);
                 else if (key == "move_user_id") {
                     std::int32_t id = -1;
                     ok = ParseInt32Strict(value, id) && id >= -1;

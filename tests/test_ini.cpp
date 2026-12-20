@@ -306,3 +306,10 @@ TEST(ini_move_user_id_and_sensor_debug) {
     CHECK(def.config.moveUserId == -1);
     CHECK(!def.config.sensorLog);
 }
+
+TEST(ini_swap_moves) {
+    CHECK(!ParseConfig("").config.swapMoves);
+    const ParseResult r = ParseConfig("[general]\nswap_moves = on\n");
+    CHECK(r.warningCount == 0);
+    CHECK(r.config.swapMoves);
+}

@@ -1,6 +1,7 @@
 #include "runtime.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include "log.hpp"
 
@@ -67,6 +68,7 @@ std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padCo
 
     std::array<MoveSample, 2> samples{};
     source_->Poll(samples);
+    if (config_.swapMoves) std::swap(samples[0], samples[1]);
 
     PadOverlay combined;
     std::array<float, 2> swingEnvelope{};

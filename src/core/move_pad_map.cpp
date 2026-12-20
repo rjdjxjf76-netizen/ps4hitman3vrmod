@@ -55,6 +55,11 @@ ControllerProfile DefaultPrimaryProfile() {
 
 ControllerProfile DefaultSecondaryProfile() {
     ControllerProfile p;
+    // Both hands can press the face buttons (interact etc.); they OR together in the overlay.
+    SetButton(p, MoveButton::Cross, PadAction(PadButton::Cross));
+    SetButton(p, MoveButton::Circle, PadAction(PadButton::Circle));
+    SetButton(p, MoveButton::Square, PadAction(PadButton::Square));
+    SetButton(p, MoveButton::Triangle, PadAction(PadButton::Triangle));
     SetButton(p, MoveButton::Move, PadAction(PadButton::L1));
     p.trigger = TriggerTarget::L2;
     p.aimEnabled = false;

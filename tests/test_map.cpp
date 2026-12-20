@@ -199,3 +199,16 @@ TEST(map_build_overlay_never_produces_a_walk_value) {
     const PadOverlay o = BuildOverlay(s, p, rt, 0.01f);
     CHECK(!o.walkActive);
 }
+
+TEST(map_secondary_profile_forwards_the_face_buttons_too) {
+    const ControllerProfile p = DefaultSecondaryProfile();
+    ControllerRuntime rt;
+    const std::uint16_t all = MoveButtonBit(MoveButton::Cross) | MoveButtonBit(MoveButton::Circle) |
+                              MoveButtonBit(MoveButton::Square) | MoveButtonBit(MoveButton::Triangle);
+    const PadOverlay o = BuildOverlay(Sample(all, 0.0f), p, rt, 0.016f);
+    CHECK(Pressed(o, PadButton::Cross));
+    CHECK(Pressed(o, PadButton::Circle));
+    CHECK(Pressed(o, PadButton::Square));
+    CHECK(Pressed(o, PadButton::Triangle));
+    CHECK(!o.stickActive);  // still no aim from the second Move
+}

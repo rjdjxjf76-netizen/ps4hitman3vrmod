@@ -356,6 +356,25 @@ TEST(runtime_swing_a_long_pause_in_pad_reads_resets_the_walk) {
     CHECK_NEAR(o->walkForward, 0.0, 1e-6);
 }
 
+TEST(runtime_swap_moves_exchanges_which_controller_aims_and_fires) {
+    MoveSample second = Resting();
+    second.trigger = 1.0f;  // only the second Move pulls its trigger
+
+    Rig plain = MakeRig();
+    plain.fake->samples[1] = second;
+    CHECK(plain.runtime->Start());
+    const auto a = plain.runtime->OverlayFor(5, true, 10000);
+    CHECK(a.has_value() && a->l2Active && !a->r2Active);  // the second Move's T is L2
+
+    Config cfg;
+    cfg.swapMoves = true;
+    Rig swapped = MakeRig(cfg);
+    swapped.fake->samples[1] = second;
+    CHECK(swapped.runtime->Start());
+    const auto b = swapped.runtime->OverlayFor(5, true, 10000);
+    CHECK(b.has_value() && b->r2Active && !b->l2Active);  // now it is the primary one: T is R2 (fire)
+}
+
 TEST(runtime_stop_is_idempotent_and_passes_through_afterwards) {
     Rig rig = MakeRig();
     CHECK(rig.runtime->Start());

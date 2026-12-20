@@ -18,6 +18,7 @@ struct Config {
     bool hookSelfTest = false;      // install the pad hooks even without a Move source, to prove the hook layer
     AxisMap orientationAxes{};      // raw Move sensor axes -> internal coordinate system (identity = UNVERIFIED)
     std::int32_t moveUserId = -1;   // user id to open the Move controllers for; -1 = ask the system for the initial user
+    bool swapMoves = false;         // true: the second Move the system lists is the primary (aim + fire) one
     bool sensorLog = false;         // log the raw Move sensor values about once per second (for checking axes)
     FusionSettings fusion{};
     SwingSettings swing{};

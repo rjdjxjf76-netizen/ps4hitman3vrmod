@@ -12,7 +12,7 @@ game sees:
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 150 tests pass (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 153 tests pass (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
@@ -53,7 +53,7 @@ library the way GoldHEN's own CI does, builds the plugin, runs the host tests, a
 `hitman3_move.prx` and the sample INI (repository page, Releases, newest `build-N`). The same files are also an
 Actions artifact named `hitman3_move`.
 
-This workflow has run: the toolchain download, the SDK build, the plugin build and the 150 host tests all passed
+This workflow has run: the toolchain download, the SDK build, the plugin build and the host tests all passed
 (two earlier runs failed on a compiler-mode problem and a float narrowing under the toolchain's libc++, both fixed).
 That proves it compiles and links against the real toolchain. It does not prove the plugin works on a console.
 
@@ -181,9 +181,18 @@ Routine choices, not checked against the game's binding screen; edit the INI.
 | Start | Options |
 | Select | recenter the aim direction (not forwarded) |
 | Pointing direction | right stick |
-| Swinging | left stick forward (both Moves) |
+| Swinging | left stick forward (both Moves): slow swing = walk, fast swing = run, stop swinging = stop |
+| Head tracking | the game's own PSVR tracking; this plugin does not touch it |
 
-Secondary Move: T to L2, Move to L1, no aim (it still counts for swinging). The DualShock keeps working alongside:
+Which way "forward" goes is the game's decision, not the plugin's: it only pushes the left stick forward. If the game
+moves you where the headset looks (as most VR games do for stick movement), that is what you get. I have not
+verified what Hitman 3 does in PSVR mode, nor whether it has a head-versus-controller option for it.
+
+The first Move the system lists is treated as your right hand (aim, fire). If that turns out to be the other one,
+set `swap_moves = on` in `[general]`.
+
+Secondary Move (left hand): Cross, Circle, Square and Triangle forward the same buttons, T to L2, Move to L1, no aim
+(it still counts for swinging). The DualShock keeps working alongside:
 buttons are OR-ed, triggers take the larger value, and each stick axis the overlay writes only changes when the
 overlay's value is larger. While the system UI is showing (the Move's "intercepted" flag), a Move sends no buttons
 and no motion.
@@ -195,8 +204,8 @@ The PS Move has no PS button in the data libSceMove reports, so there is no `btn
     cmake -S . -B build -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK
     cmake --build build && ./build/hm_tests
 
-Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 136
-instead of 150.
+Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 139
+instead of 153.
 
 ## Pad layout provenance
 
