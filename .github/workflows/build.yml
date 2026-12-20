@@ -17,6 +17,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # lets the last step publish a Release
     steps:
       - name: Checkout this plugin
         uses: actions/checkout@v4
@@ -61,3 +63,14 @@ jobs:
           cmake -S . -B build-host -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK="$GOLDHEN_SDK"
           cmake --build build-host -j
           ./build-host/hm_tests
+
+      # Only reached when the build and the host tests passed. A Release page is the easy way to download the file
+      # on a phone: open the repository, tap Releases, tap hitman3_move.prx.
+      - name: Publish a Release with the .prx
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" out/hitman3_move.prx config/hitman3_move.ini \
+            --title "hitman3_move build ${{ github.run_number }}" \
+            --notes "Built from commit ${{ github.sha }}. Host tests passed. NOT tested on a console yet, see the README." \
+            --target "${{ github.sha }}" --prerelease

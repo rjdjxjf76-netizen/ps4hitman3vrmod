@@ -48,10 +48,14 @@ stick Y byte is 0 at the top. If forward and back are swapped, flip `StickPolicy
 ## Build without installing anything: GitHub Actions
 
 `.github/workflows/build.yml` builds the `.prx` on GitHub's servers. Put the project in a GitHub repository (push it,
-or use "Run workflow" on the Actions tab). When the run is green, open it and download the artifact
-`hitman3_move`: it holds `hitman3_move.prx` and the sample INI. It downloads the same OpenOrbis toolchain release
-and builds the SDK library the way GoldHEN's own CI does. **I could not run it**, so the first run is its test: if a
-step fails, send me that step's log.
+or use "Run workflow" on the Actions tab). It downloads the same OpenOrbis toolchain release and builds the SDK
+library the way GoldHEN's own CI does, builds the plugin, runs the host tests, and publishes a Release holding
+`hitman3_move.prx` and the sample INI (repository page, Releases, newest `build-N`). The same files are also an
+Actions artifact named `hitman3_move`.
+
+This workflow has run: the toolchain download, the SDK build, the plugin build and the 150 host tests all passed
+(two earlier runs failed on a compiler-mode problem and a float narrowing under the toolchain's libc++, both fixed).
+That proves it compiles and links against the real toolchain. It does not prove the plugin works on a console.
 
 ## Build on your own machine
 
@@ -62,11 +66,18 @@ checkout (`GOLDHEN_SDK`) where `make` has been run (it produces `build/crtprx.o`
     export GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK
     make            # writes out/hitman3_move.prx
 
-The `Makefile` follows the GoldHEN plugin template's build recipe but has not been run. If it fails, diff it against
-`plugin_src/plugin_template/Makefile` in the GoldHEN plugin repository first. Link-time things I could not check:
-the objects import `atan2f cosf expf fmodf lroundf powf sinf` from libm (expected in `libSceLibcInternal`), the pad
-functions come from the `-lScePad` stub, `sceUserServiceGetInitialUser` from `-lSceUserService`, and
-`sceKernelLoadStartModule` / `sceKernelDlsym` from `-lkernel` (the GoldHEN plugin loader uses the same two).
+The `Makefile` follows the GoldHEN plugin template's build recipe and has built successfully in GitHub Actions
+(see above). The linked plugin imports exactly these names (listed by the workflow with `llvm-nm -u`):
+
+    __error atan2 bcmp cos exp fclose ferror fgetc fmodf fopen fputc fputs fread lround malloc memchr memcmp memcpy
+    memset pow printf sin snprintf vsnprintf
+    sceKernelDlsym sceKernelGetFsSandboxRandomWord sceKernelGetProcessTime sceKernelLoadStartModule sceKernelMmap
+    sceKernelMprotect sceKernelMunmap scePadRead scePadReadState sceUserServiceGetInitialUser
+
+The link succeeded against the toolchain's stub libraries, so each name exists in a stub. Whether the real firmware
+libraries export each one is not checked. (The math functions are the double versions: under the toolchain's libc++
+`std::sin(float)` and friends resolve to them. `malloc` and `sceKernelMmap`/`sceKernelMunmap` come from the GoldHEN
+SDK's detour code, not from this plugin's own logic.)
 
 Install: copy `hitman3_move.prx` to `/data/GoldHEN/plugins/`, copy `config/hitman3_move.ini` to
 `/data/GoldHEN/hitman3_move.ini`, and add this line to `/data/GoldHEN/plugins.ini` under `[default]` or under the
@@ -125,8 +136,8 @@ Read from the SDK source (GoldHEN_Plugins_SDK commit `bcea3c7e`), not observed o
 - If a function already starts with `jmp rel32` (another hook), the SDK follows it and hooks the destination.
   It computes that destination wrongly for backward jumps, so the plugin refuses those.
 - No C++ runtime library is used: no `std::string`, `std::vector`, `std::mutex`, heap, exceptions or global
-  constructors. The imports of the compiled objects were listed at -O0 and -O2 (host triple and the FreeBSD target
-  triple): only libc and libm names plus kernel, user service, pad, Detour and HDE64 symbols.
+  constructors. The final import list is shown above: libc and libm names plus kernel, user service and pad symbols
+  (the detour code is linked in statically and brings `malloc` and the mmap calls).
 
 ## The Move reader: provenance and what is unverified
 
@@ -207,7 +218,7 @@ declarations agree on every offset used: OpenOrbis `include/orbis/_types/pad.h` 
 - Read from public sources, not run on hardware: the pad layout and bits, the loader's call flow, the SDK
   behaviors listed above, and everything about libSceMove.
 - Assumed: `scePadReadState` returns 0 on success and `scePadRead` a positive entry count; the address taken
-  through the `-lScePad` import is the function's real entry; libm names resolve from `libSceLibcInternal`;
+  through the `-lScePad` import is the function's real entry; the libm and libc names above exist in the console's `libSceLibcInternal`;
   DualShock stick Y is 0 at the top; the left stick moves you in the game's PSVR mode.
 
 ## Licensing note
