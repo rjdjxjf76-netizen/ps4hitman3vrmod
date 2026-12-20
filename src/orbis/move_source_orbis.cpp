@@ -24,6 +24,7 @@
 #include "log.hpp"
 #include "move_abi.hpp"
 #include "move_source_orbis.hpp"
+#include "notify.hpp"
 #include "platform_io.hpp"
 
 namespace hm::orbis {
@@ -99,6 +100,12 @@ public:
 
     bool Start() override {
         if (started_) return true;
+        const bool ok = StartImpl();
+        Notify(ok ? "hitman3_move: Move source started" : "hitman3_move: Move source failed to start (see the log)");
+        return ok;
+    }
+
+    bool StartImpl() {
 
         if (!LoadLibrary()) return false;
 
@@ -234,6 +241,9 @@ private:
         slot.fresh.Reset();
         slot.lastStatus = kStatusUnknown;
         hm::Logf("Move slot %zu opened (handle %d)", index, static_cast<int>(handle));
+        char text[64];
+        std::snprintf(text, sizeof(text), "hitman3_move: Move %zu connected", index);
+        Notify(text);
     }
 
     // Logs a slot's status only when it changes, so a Move that is simply not there does not flood the log.

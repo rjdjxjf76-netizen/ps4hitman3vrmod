@@ -5,7 +5,10 @@
 
 #include <orbis/libkernel.h>
 
+#include <atomic>
 #include <cstdio>
+
+#include "notify.hpp"
 
 namespace hm::orbis {
 
@@ -40,11 +43,24 @@ bool ReadTextFile(const char* path, char* buffer, std::size_t capacity, std::siz
     return true;
 }
 
+namespace {
+
+bool AppendTo(const char* path, const char* line) {
+    std::FILE* file = std::fopen(path, "a");
+    if (file == nullptr) return false;
+    std::fputs(line, file);
+    std::fputc('\n', file);
+    std::fclose(file);
+    return true;
+}
+
+std::atomic<bool> g_warnedNoLog{false};
+
+}  // namespace
+
 void AppendLogLine(const char* line) {
-    if (std::FILE* file = std::fopen(kLogPath, "a")) {
-        std::fputs(line, file);
-        std::fputc('\n', file);
-        std::fclose(file);
+    if (!AppendTo(kLogPath, line) && !AppendTo(kLogPathFallback, line) && !g_warnedNoLog.exchange(true)) {
+        Notify("hitman3_move: cannot write a log file (/data/GoldHEN/ and /data/ both refused)");
     }
     std::printf("[hitman3_move] %s\n", line);
 }

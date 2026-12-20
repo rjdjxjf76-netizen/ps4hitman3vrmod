@@ -15,6 +15,7 @@ namespace hm {
 struct Config {
     bool enabled = true;
     bool injectAllHandles = false;  // false: inject only into the first pad handle that reads as connected
+    bool notifications = true;      // on-screen stage markers (plugin loaded, hooks installed, Move started...)
     bool moveEnabled = true;        // false: install the pad hooks as pass-through and never start the Move source
     std::int32_t moveStartDelayMs = 3000;  // the Move source starts this long after the game's first pad read
     AxisMap orientationAxes{};      // raw Move sensor axes -> internal coordinate system (identity = UNVERIFIED)

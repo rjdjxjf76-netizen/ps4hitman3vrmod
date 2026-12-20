@@ -33,6 +33,9 @@ LIBS := -lSceLibcInternal -lGoldHEN_Hook -lkernel -lSceSysmodule -lScePad -lSceU
 SRCS := $(wildcard src/core/*.cpp) $(wildcard src/orbis/*.cpp)
 OBJS := $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(SRCS))
 
+# The probe plugin: the smallest possible plugin (src/probe/probe_main.cpp), same toolchain and link recipe.
+PROBE_OBJS := $(OBJDIR)/probe/probe_main.o $(OBJDIR)/orbis/notify.o
+
 # No exceptions, no RTTI, no thread-safe statics, no errno-setting math: the plugin links no C++ runtime library
 # (checked: the objects import only libc and libm names plus the kernel, pad, Detour and HDE64 symbols).
 # gnu++20, not c++20: the first CI run failed in the OpenOrbis libc++ with "use of undeclared identifier 'nanosleep'"
@@ -62,14 +65,22 @@ ELF  := $(OUT)/$(NAME).elf
 OELF := $(OUT)/$(NAME).oelf
 PRX  := $(OUT)/$(NAME).prx
 
+PROBE_ELF  := $(OUT)/hitman3_probe.elf
+PROBE_OELF := $(OUT)/hitman3_probe.oelf
+PROBE_PRX  := $(OUT)/hitman3_probe.prx
+
 .PHONY: all clean
 .DEFAULT_GOAL := all
 
-all: $(PRX)
+all: $(PRX) $(PROBE_PRX)
 
 $(PRX): $(OBJS)
 	$(LD) $(GH_SDK)/build/crtprx.o $(OBJS) -o $(ELF) $(LDFLAGS)
 	$(TOOLCHAIN)/bin/$(CDIR)/create-fself -in=$(ELF) -out=$(OELF) --lib=$(PRX) --paid 0x3800000000000011
+
+$(PROBE_PRX): $(PROBE_OBJS)
+	$(LD) $(GH_SDK)/build/crtprx.o $(PROBE_OBJS) -o $(PROBE_ELF) $(LDFLAGS)
+	$(TOOLCHAIN)/bin/$(CDIR)/create-fself -in=$(PROBE_ELF) -out=$(PROBE_OELF) --lib=$(PROBE_PRX) --paid 0x3800000000000011
 
 $(OBJDIR)/%.o: src/%.cpp
 	@mkdir -p $(dir $@)

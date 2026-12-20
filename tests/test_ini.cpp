@@ -186,6 +186,13 @@ TEST(ini_old_hook_selftest_key_is_accepted_and_ignored) {
     CHECK(bad.warningCount == 1);
 }
 
+TEST(ini_notifications_flag) {
+    CHECK(ParseConfig("").config.notifications);
+    const ParseResult r = ParseConfig("[general]\nnotifications = off\n");
+    CHECK(r.warningCount == 0);
+    CHECK(!r.config.notifications);
+}
+
 TEST(ini_move_enabled_and_start_delay) {
     const Config defaults = ParseConfig("").config;
     CHECK(defaults.moveEnabled);

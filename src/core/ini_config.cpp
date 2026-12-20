@@ -416,6 +416,7 @@ ParseResult ParseConfig(std::string_view text) {
                 bool ok = true;
                 if (key == "enabled") ok = ParseBool(value, cfg.enabled);
                 else if (key == "inject_all_handles") ok = ParseBool(value, cfg.injectAllHandles);
+                else if (key == "notifications") ok = ParseBool(value, cfg.notifications);
                 else if (key == "move_enabled") ok = ParseBool(value, cfg.moveEnabled);
                 else if (key == "hook_selftest") {  // old key: the hooks are always installed now, so it has no effect
                     bool ignored = false;
