@@ -35,7 +35,10 @@ OBJS := $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(SRCS))
 
 # No exceptions, no RTTI, no thread-safe statics, no errno-setting math: the plugin links no C++ runtime library
 # (checked: the objects import only libc and libm names plus the kernel, pad, Detour and HDE64 symbols).
-CXXFLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -std=c++20 -O2 -Wall -Wextra \
+# gnu++20, not c++20: the first CI run failed in the OpenOrbis libc++ with "use of undeclared identifier 'nanosleep'"
+# under -std=c++20. Strict ISO mode hiding the declaration is the likely cause (GoldHEN's template builds in clang's
+# default gnu mode); gnu++20 is the fix being tried.
+CXXFLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -std=gnu++20 -O2 -Wall -Wextra \
             -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-math-errno \
             -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include -isystem $(TOOLCHAIN)/include/c++/v1 \
             -I$(GH_SDK)/include -Isrc/core -Isrc/orbis
