@@ -101,8 +101,12 @@ Quat Conjugate(Quat q) { return {-q.x, -q.y, -q.z, q.w}; }
 Quat FromRotationVector(Vec3 v) {
     const float angle = Length(v);
     if (!(angle > 1e-12f) || !std::isfinite(angle)) return {};
-    const float s = std::sin(angle * 0.5f) / angle;
-    return {v.x * s, v.y * s, v.z * s, std::cos(angle * 0.5f)};
+    // Separate floats: with the OpenOrbis libc++ std::cos(float) may resolve to the double overload, which cannot
+    // be narrowed inside a braced initializer (found by the first CI build).
+    const float half = angle * 0.5f;
+    const float s = static_cast<float>(std::sin(half)) / angle;
+    const float c = static_cast<float>(std::cos(half));
+    return {v.x * s, v.y * s, v.z * s, c};
 }
 
 Quat Normalized(Quat q) {

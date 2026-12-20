@@ -43,6 +43,9 @@ jobs:
       - name: Build the plugin
         run: make
 
+      - name: List what the plugin imports (for checking against the console's libraries)
+        run: llvm-nm -u out/hitman3_move.elf | sort
+
       - name: Upload the plugin
         uses: actions/upload-artifact@v4
         with:
