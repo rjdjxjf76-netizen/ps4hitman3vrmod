@@ -55,12 +55,15 @@ jobs:
             -isysroot "$OO_PS4_TOOLCHAIN" -isystem "$OO_PS4_TOOLCHAIN/include" -isystem "$OO_PS4_TOOLCHAIN/include/c++/v1" \
             tools/check_notify_abi.cpp
 
-      # GoldHEN's loader finds a plugin by these exported names and skips it silently when one is missing.
-      - name: Check the exported plugin entry points
+      # GoldHEN's loader finds a plugin by these names and skips it silently when one is missing. GoldHEN's own template
+      # builds the same way and its ELF has no .dynsym exports either, so look at the symbol table that create-fself
+      # reads: each name must be a GLOBAL, DEFAULT-visibility, defined symbol.
+      - name: Check the plugin entry point symbols
         run: |
-          llvm-nm -D --defined-only out/hitman3_move.elf | sort
-          for sym in g_pluginName plugin_load plugin_unload; do
-            llvm-nm -D --defined-only out/hitman3_move.elf | grep -qw "$sym" || { echo "missing export: $sym"; exit 1; }
+          llvm-readelf -s -W out/hitman3_move.elf | grep -E " (g_plugin|plugin_|module_)" || true
+          for sym in g_pluginName g_pluginDesc g_pluginAuth g_pluginVersion plugin_load plugin_unload; do
+            llvm-readelf -s -W out/hitman3_move.elf | awk -v s="$sym" '$8==s && $5=="GLOBAL" && $6=="DEFAULT" && $7!="UND" {found=1} END {exit !found}' \
+              || { echo "not a global default-visibility definition: $sym"; exit 1; }
           done
 
       # Facts for checking the plugin against the toolchain (read in the run log, not shipped).
