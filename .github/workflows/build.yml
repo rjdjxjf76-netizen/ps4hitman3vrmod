@@ -71,8 +71,6 @@ jobs:
           llvm-readelf -S out/hitman3_move.elf | grep -i "init\|fini\|ctors" || echo "no init/fini/ctors sections"
           echo "=== relocations (counts by type)"
           llvm-readelf -r out/hitman3_move.elf | awk '/R_X86_64/ {c[$3]++} END {for (k in c) print k, c[k]}' || true
-          echo "=== probe imports"
-          llvm-nm -u out/hitman3_probe.elf | sort || true
           ls -l out
 
       - name: Upload the plugin
@@ -81,7 +79,6 @@ jobs:
           name: hitman3_move
           path: |
             out/hitman3_move.prx
-            out/hitman3_probe.prx
             config/hitman3_move.ini
           if-no-files-found: error
 
@@ -98,7 +95,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" out/hitman3_move.prx out/hitman3_probe.prx config/hitman3_move.ini \
+          gh release create "build-${{ github.run_number }}" out/hitman3_move.prx \
             --title "hitman3_move build ${{ github.run_number }}" \
             --notes "Built from commit ${{ github.sha }}. Host tests passed. NOT tested on a console yet, see the README." \
             --target "${{ github.sha }}" --prerelease

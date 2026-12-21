@@ -3,23 +3,29 @@
 // plugin_load, and calls plugin_unload only when plugin_load returned non-zero. It never unloads the module, so
 // every function in this file and every hook stub stays mapped for the life of the process.
 //
+// Start-up policy: plugin_load runs while the game is still booting, so it does almost nothing: one notification
+// and one background thread. The thread waits a fixed grace period, reads the INI, then waits for the activation
+// trigger (by default: the game has loaded a PSVR library) and only then loads libScePad, installs the pad hooks
+// and starts the Move source. That keeps everything risky away from game boot.
+//
 // Lifetime policy: the Runtime lives in static storage and is never destroyed, because a game thread can be inside
 // a pad detour at any moment and quiescence cannot be proven. plugin_unload therefore only turns injection off;
 // the detours remain installed as pass-through.
 //
-// Nothing here relies on global constructors: every global is constant-initialized or created by placement new
-// inside plugin_load.
+// Nothing here relies on global constructors: every global is constant-initialized or created by placement new.
 
 #include <orbis/libkernel.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <new>
 #include <string_view>
 
 #include "Syscall.h"
 
+#include "activation.hpp"
 #include "ini_config.hpp"
 #include "log.hpp"
 #include "move_source_orbis.hpp"
@@ -70,12 +76,58 @@ constexpr int kNotLoaded = 0;
 constexpr int kLoading = 1;
 constexpr int kDone = 2;
 
+constexpr std::uint32_t kBootGraceUs = 5'000'000;     // nothing is touched for this long after plugin_load
+constexpr std::uint32_t kPollIntervalUs = 1'000'000;  // activation trigger polling
+constexpr std::uint32_t kMoveRetryUs = 5'000'000;
+constexpr int kMoveStartAttempts = 3;
+constexpr std::size_t kMaxModules = 128;
+constexpr std::size_t kThreadStackBytes = 256 * 1024;
+
 std::atomic<int> g_state{kNotLoaded};
+std::atomic<bool> g_shutdown{false};
 alignas(hm::Runtime) unsigned char g_runtimeStorage[sizeof(hm::Runtime)];
-hm::Runtime* g_runtime = nullptr;
+std::atomic<hm::Runtime*> g_runtime{nullptr};
 char g_configText[16 * 1024];
 
 void LogLine(const char* line) { hm::orbis::AppendLogLine(line); }
+
+// Sleeps in short pieces so plugin_unload can interrupt it. false = shutdown requested.
+bool SleepUs(std::uint32_t microseconds) {
+    constexpr std::uint32_t kPiece = 100'000;
+    while (microseconds > 0) {
+        if (g_shutdown.load(std::memory_order_acquire)) return false;
+        const std::uint32_t step = microseconds < kPiece ? microseconds : kPiece;
+        sceKernelUsleep(step);
+        microseconds -= step;
+    }
+    return !g_shutdown.load(std::memory_order_acquire);
+}
+
+// Reads the process's module list. Returns true if a PSVR (libSceHmd...) module is loaded; with logNames every
+// module name goes to the log, which is how the real names on a console can be checked.
+bool ScanModules(bool logNames) {
+    OrbisKernelModule handles[kMaxModules];
+    std::size_t count = 0;
+    const std::int32_t ret = sceKernelGetModuleList(handles, kMaxModules, &count);
+    if (ret != 0) {
+        if (logNames) hm::Logf("module list unavailable: 0x%x", static_cast<unsigned>(ret));
+        return false;
+    }
+    if (count > kMaxModules) count = kMaxModules;
+    if (logNames) hm::Logf("%zu modules loaded", count);
+
+    bool vr = false;
+    for (std::size_t i = 0; i < count; ++i) {
+        OrbisKernelModuleInfo info;
+        std::memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetModuleInfo(handles[i], &info) != 0) continue;
+        info.name[sizeof(info.name) - 1] = '\0';
+        if (logNames) hm::Logf("  module %zu: %s", i, info.name);
+        if (hm::IsVrModuleName(info.name)) vr = true;
+    }
+    return vr;
+}
 
 // Mirrors what GoldHEN's gamepad_helper does before hooking the pad library.
 void EnsurePadLibraryLoaded() {
@@ -106,61 +158,119 @@ hm::Config LoadConfig() {
     return parsed.config;
 }
 
-// true = the plugin is in a defined, intended state (running, or disabled by the user).
-//
-// plugin_load runs while the game is still booting, so it does as little as it can: read the config, make sure the
-// pad library is loaded, install the pad hooks. Everything Move-related (loading libSceMove, UserService,
-// sceMoveInit) is armed here but only runs later, from the game's pad reads, after config.moveStartDelayMs.
-// Each stage writes a log line first, so the last line in the log file names the stage a crash happened in.
-bool Load() {
-    hm::orbis::Notify("hitman3_move: plugin_load reached");  // before anything else can go wrong
-    hm::SetLogSink(&LogLine);
-    hm::Logf("hitman3_move 1.00 starting");
+// Waits for the activation trigger. false = shutdown requested.
+bool WaitForActivation(const hm::Config& config) {
+    const bool vrMode = config.activation.mode == hm::ActivateMode::Vr;
+    hm::ActivationGate gate(config.activation, hm::orbis::NowMicroseconds());
+    char text[128];
 
-    const hm::Config config = LoadConfig();
-    hm::orbis::SetNotificationsEnabled(config.notifications);
-    hm::Logf("stage 1: config read (enabled=%d move_enabled=%d)", config.enabled ? 1 : 0, config.moveEnabled ? 1 : 0);
-    if (!config.enabled) {
-        hm::Logf("disabled in config (enabled = off): nothing installed");
-        hm::orbis::Notify("hitman3_move: disabled in the INI (enabled = off), nothing installed");
-        return true;
+    if (vrMode) {
+        (void)ScanModules(true);  // one full listing for the log
+        hm::orbis::Notify("hitman3_move: waiting for VR mode, nothing is installed yet");
+        hm::Logf("waiting for a libSceHmd module (activate = vr)");
+    } else if (gate.phase() == hm::ActivationGate::Phase::Counting) {
+        std::snprintf(text, sizeof(text), "hitman3_move: starting in %d s", static_cast<int>(config.activation.delaySeconds));
+        hm::orbis::Notify(text);
     }
 
+    hm::ActivationGate::Phase last = gate.phase();
+    for (;;) {
+        const bool vrLoaded = vrMode && ScanModules(false);
+        const hm::ActivationGate::Phase phase = gate.Update(hm::orbis::NowMicroseconds(), vrLoaded);
+        if (phase != last) {
+            if (last == hm::ActivationGate::Phase::Waiting) {  // only the VR trigger leaves Waiting
+                hm::Logf("VR module detected, starting in %d s", static_cast<int>(config.activation.delaySeconds));
+                (void)ScanModules(true);
+                std::snprintf(text, sizeof(text), "hitman3_move: VR detected, starting in %d s",
+                              static_cast<int>(config.activation.delaySeconds));
+                hm::orbis::Notify(text);
+            }
+            last = phase;
+        }
+        if (phase == hm::ActivationGate::Phase::Open) return true;
+        if (!SleepUs(kPollIntervalUs)) return false;
+    }
+}
+
+// Everything that used to run inside plugin_load, now on the start-up thread after the trigger.
+void ActivatePlugin(const hm::Config& config) {
     hm::orbis::MoveSourceOptions moveOptions;
     moveOptions.userId = config.moveUserId;
     moveOptions.sensorLog = config.sensorLog;
     hm::orbis::ConfigureMoveSource(moveOptions);
-    g_runtime = new (g_runtimeStorage) hm::Runtime(config, hm::orbis::GetMoveSource());
+    hm::Runtime* const runtime = new (g_runtimeStorage) hm::Runtime(config, hm::orbis::GetMoveSource());
 
-    hm::Logf("stage 2: loading libScePad");
+    hm::Logf("activating: loading libScePad");
     EnsurePadLibraryLoaded();
 
-    hm::Logf("stage 3: installing the pad hooks");
-    const int hooks = hm::orbis::InstallPadHooks(g_runtime);
+    hm::Logf("activating: installing the pad hooks");
+    const int hooks = hm::orbis::InstallPadHooks(runtime);
     if (hooks == 0) {
-        hm::Logf("no pad hook could be installed");
+        hm::Logf("no pad hook could be installed, nothing active");
         hm::orbis::Notify("hitman3_move: no pad hook could be installed, nothing active");
-        return false;
+        return;
     }
+    g_runtime.store(runtime, std::memory_order_release);
 
     char summary[160];
-    if (g_runtime->ArmLazyStart()) {
-        hm::Logf("stage 4: Move start armed, it runs %d ms after the game's first pad read", config.moveStartDelayMs);
-        std::snprintf(summary, sizeof(summary), "hitman3_move: ready, %d of 2 pad hooks, Move starts %d ms after the first pad read",
-                      hooks, static_cast<int>(config.moveStartDelayMs));
-    } else {
+    if (!config.moveEnabled) {
         hm::Logf("move_enabled = off: pad hooks only, the Move source will not be started");
         std::snprintf(summary, sizeof(summary), "hitman3_move: %d of 2 pad hooks, Move is off (move_enabled = off)", hooks);
+        hm::orbis::Notify(summary);
+        return;
     }
-    hm::Logf("plugin_load done");
+    std::snprintf(summary, sizeof(summary), "hitman3_move: %d of 2 pad hooks installed, starting Move in %d ms", hooks,
+                  static_cast<int>(config.moveStartDelayMs));
     hm::orbis::Notify(summary);
-    return true;
+
+    if (!SleepUs(static_cast<std::uint32_t>(config.moveStartDelayMs) * 1000u)) return;
+    for (int attempt = 1; attempt <= kMoveStartAttempts; ++attempt) {
+        hm::Logf("starting the Move source (attempt %d of %d)", attempt, kMoveStartAttempts);
+        if (runtime->Start()) {
+            hm::Logf("Move source running");
+            return;
+        }
+        if (attempt < kMoveStartAttempts && !SleepUs(kMoveRetryUs)) return;
+    }
+    hm::Logf("Move source did not start after %d attempts: the pad passes through unchanged", kMoveStartAttempts);
+    hm::orbis::Notify("hitman3_move: Move source did not start (see the log), pad passes through unchanged");
 }
 
-// The one cleanup path: used by a failed plugin_load (the loader then calls plugin_unload) and by plugin_unload.
-void Teardown() {
-    if (g_runtime != nullptr) g_runtime->Stop();
-    hm::orbis::DeactivatePadHooks();
+void* StartupMain(void* /*unused*/) {
+    if (SleepUs(kBootGraceUs)) {
+        hm::SetLogSink(&LogLine);
+        hm::Logf("hitman3_move 1.00: start-up thread running");
+
+        const hm::Config config = LoadConfig();
+        hm::orbis::SetNotificationsEnabled(config.notifications);
+        if (!config.enabled) {
+            hm::Logf("disabled in config (enabled = off): nothing installed");
+            hm::orbis::Notify("hitman3_move: disabled in the INI (enabled = off), nothing installed");
+        } else if (WaitForActivation(config)) {
+            ActivatePlugin(config);
+        }
+    }
+    scePthreadExit(nullptr);
+    return nullptr;
+}
+
+// true = the plugin is in a defined state (the start-up thread is running).
+bool Load() {
+    hm::orbis::Notify("hitman3_move: plugin_load reached");  // the very first sign of life
+
+    OrbisPthreadAttr attr;
+    const bool haveAttr = scePthreadAttrInit(&attr) == 0;
+    if (haveAttr) (void)scePthreadAttrSetstacksize(&attr, kThreadStackBytes);
+
+    OrbisPthread thread;
+    const std::int32_t ret = scePthreadCreate(&thread, haveAttr ? &attr : nullptr, &StartupMain, nullptr, "hitman3_move_start");
+    if (haveAttr) (void)scePthreadAttrDestroy(&attr);
+    if (ret != 0) {
+        hm::orbis::Notify("hitman3_move: could not start the start-up thread, nothing active");
+        return false;
+    }
+    hm::orbis::Notify("hitman3_move: loaded, idle until VR");
+    return true;
 }
 
 }  // namespace
@@ -176,10 +286,13 @@ std::int32_t attr_public plugin_load(std::int32_t argc, const char* argv[]) {
     return ok ? 0 : -1;
 }
 
+// Only called by the loader when plugin_load failed. Turns everything off; the hooks (if any) stay as pass-through.
 std::int32_t attr_public plugin_unload(std::int32_t argc, const char* argv[]) {
     (void)argc;
     (void)argv;
-    Teardown();
+    g_shutdown.store(true, std::memory_order_release);
+    if (hm::Runtime* const runtime = g_runtime.load(std::memory_order_acquire)) runtime->Stop();
+    hm::orbis::DeactivatePadHooks();
     hm::Logf("plugin_unload: injection off, hooks left as pass-through");
     return 0;
 }

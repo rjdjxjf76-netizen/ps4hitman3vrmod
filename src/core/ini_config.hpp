@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "activation.hpp"
 #include "math3d.hpp"
 #include "move_pad_map.hpp"
 #include "swing.hpp"
@@ -17,7 +18,8 @@ struct Config {
     bool injectAllHandles = false;  // false: inject only into the first pad handle that reads as connected
     bool notifications = true;      // on-screen stage markers (plugin loaded, hooks installed, Move started...)
     bool moveEnabled = true;        // false: install the pad hooks as pass-through and never start the Move source
-    std::int32_t moveStartDelayMs = 3000;  // the Move source starts this long after the game's first pad read
+    std::int32_t moveStartDelayMs = 3000;  // the Move source starts this long after the pad hooks are installed
+    ActivationSettings activation;         // when the plugin may start working at all (VR detected, or a delay)
     AxisMap orientationAxes{};      // raw Move sensor axes -> internal coordinate system (identity = UNVERIFIED)
     std::int32_t moveUserId = -1;   // user id to open the Move controllers for; -1 = ask the system for the initial user
     bool swapMoves = false;         // true: the second Move the system lists is the primary (aim + fire) one

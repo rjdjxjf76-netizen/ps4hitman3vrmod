@@ -19,26 +19,18 @@ namespace hm {
 // never destroys either). No heap, no std::mutex: the PS4 plugin links no C++ runtime library.
 class Runtime {
 public:
-    static constexpr std::uint64_t kLazyRetryUs = 5'000'000;
-    static constexpr int kLazyMaxAttempts = 3;
-
     Runtime(const Config& config, MoveSource* source);
     ~Runtime();
 
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
 
-    // Starts the Move source right now. false = feature gated (disabled in config, move_enabled = off, or the Move
-    // source is unavailable). Nothing else is affected. The plugin itself does not call this at load time; it uses
-    // ArmLazyStart() so that nothing Move-related runs before the game is reading pads.
+    // Starts the Move source. false = feature gated (disabled in config, move_enabled = off, or the Move source is
+    // unavailable). Nothing else is affected. The PS4 plugin calls this from its start-up thread, never from the
+    // game's pad thread; a failed call may be repeated.
     [[nodiscard]] bool Start();
 
-    // Starts the Move source later, from OverlayFor(): config.moveStartDelayMs after the first call, then retried
-    // every kLazyRetryUs, at most kLazyMaxAttempts times. false = nothing armed (disabled, or move_enabled = off).
-    [[nodiscard]] bool ArmLazyStart();
-
-    // Idempotent. After Stop() OverlayFor() returns nullopt, so any hook that is still installed passes through,
-    // and a pending lazy start is cancelled.
+    // Idempotent. After Stop() OverlayFor() returns nullopt, so any hook that is still installed passes through.
     void Stop();
 
     [[nodiscard]] bool active() const { return active_.load(std::memory_order_acquire); }
@@ -51,20 +43,12 @@ public:
 private:
     // Pad reads closer together than this reuse the previous overlay instead of polling the Move again.
     static constexpr std::uint64_t kMinPollIntervalUs = 2000;
-    static constexpr std::uint64_t kNotScheduled = ~std::uint64_t{0};
-
-    bool StartLocked();  // lock_ held
-    void MaybeLazyStart(std::uint64_t nowUs);
-    void LazyStartAttempt();
 
     Config config_;
     MoveSource* source_;
 
     SpinLock lock_;
     std::atomic<bool> active_{false};
-    std::atomic<bool> lazyArmed_{false};
-    std::atomic<std::uint64_t> lazyDueUs_{kNotScheduled};  // time of the next start attempt; kNotScheduled = no pad read yet
-    std::atomic<int> lazyAttemptsLeft_{0};
     bool sourceStarted_ = false;
     std::array<ControllerRuntime, 2> controllers_{};
     std::optional<std::int32_t> trackedHandle_;

@@ -421,6 +421,16 @@ ParseResult ParseConfig(std::string_view text) {
                 else if (key == "hook_selftest") {  // old key: the hooks are always installed now, so it has no effect
                     bool ignored = false;
                     ok = ParseBool(value, ignored);
+                } else if (key == "activate") {
+                    ok = true;
+                    if (value == "vr") cfg.activation.mode = ActivateMode::Vr;
+                    else if (value == "delay") cfg.activation.mode = ActivateMode::Delay;
+                    else if (value == "now") cfg.activation.mode = ActivateMode::Now;
+                    else ok = false;
+                } else if (key == "activate_delay_s") {
+                    std::int32_t seconds = 0;
+                    ok = ParseInt32Strict(value, seconds) && seconds >= 0 && seconds <= 600;
+                    if (ok) cfg.activation.delaySeconds = seconds;
                 } else if (key == "move_start_delay_ms") {
                     std::int32_t ms = 0;
                     ok = ParseInt32Strict(value, ms) && ms >= 0 && ms <= 60000;

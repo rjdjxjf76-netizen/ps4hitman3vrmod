@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(HM_SANITIZE "Build the tests with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 add_library(hm_core STATIC
+    src/core/activation.cpp
     src/core/aim.cpp
     src/core/fusion.cpp
     src/core/ini_config.cpp
@@ -23,6 +24,7 @@ target_include_directories(hm_core PUBLIC src/core)
 
 add_executable(hm_tests
     tests/test_main.cpp
+    tests/test_activation.cpp
     tests/test_aim.cpp
     tests/test_fusion.cpp
     tests/test_ini.cpp

@@ -12,7 +12,7 @@ game sees:
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 165 tests pass (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 163 tests pass (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
@@ -79,45 +79,48 @@ libraries export each one is not checked. (The math functions are the double ver
 `std::sin(float)` and friends resolve to them. `malloc` and `sceKernelMmap`/`sceKernelMunmap` come from the GoldHEN
 SDK's detour code, not from this plugin's own logic.)
 
-Install: copy `hitman3_move.prx` to `/data/GoldHEN/plugins/`, copy `config/hitman3_move.ini` to
-`/data/GoldHEN/hitman3_move.ini`, and add this line to `/data/GoldHEN/plugins.ini` under `[default]` or under the
-section for your copy of the game (`[CUSAxxxxx]`, your game's title ID):
+Install: ONE file. Copy `hitman3_move.prx` to `/data/GoldHEN/plugins/` and add this to `/data/GoldHEN/plugins.ini`
+(under `[default]`, or under the section for your copy of the game, `[CUSAxxxxx]`, your game's title ID):
 
+    [default]
     /data/GoldHEN/plugins/hitman3_move.prx=1
 
-GoldHEN 2.3 or newer with plugin loading enabled in the GoldHEN menu.
+`config/hitman3_move.ini` (to `/data/GoldHEN/hitman3_move.ini`) is optional: without it the plugin runs on the
+defaults written in that file. GoldHEN 2.3 or newer with plugin loading enabled in the GoldHEN menu.
+
+## What it does at start-up, and when it does the real work
+
+`plugin_load` runs while the game is still booting, so it does almost nothing: one popup (`plugin_load reached`),
+start one background thread, a second popup (`loaded, idle until VR`). The thread then:
+
+1. waits about 5 seconds, then reads the INI (if there is one);
+2. waits for the activation trigger, `activate` in `[general]`. The default `vr` waits until the game has loaded a
+   PSVR library (a module whose name contains `libSceHmd`), then waits `activate_delay_s` (10) more seconds. Whether
+   Hitman 3 loads that module only when VR starts is NOT verified; the log lists every module name it sees. `delay`
+   starts a fixed time after load, `now` starts right after step 1;
+3. only then loads libScePad, installs the two pad hooks, waits `move_start_delay_ms` (3000) and starts the Move
+   library (`sceMoveInit`, opens slots 0 and 1). The Move start is retried up to 3 times, 5 s apart.
+
+Popups, in order: `plugin_load reached`, `loaded, idle until VR`, `waiting for VR mode, nothing is installed yet`,
+`VR detected, starting in N s`, `N of 2 pad hooks installed, starting Move in N ms`, `Move source started`,
+`Move 0 connected`. The last one you saw is how far it got.
+
+Logging goes to `/data/GoldHEN/hitman3_move.log` (or `/data/hitman3_move.log`), written with the kernel file calls
+because GoldHEN's own loader notes that `fopen` for writing is refused inside a game process. The first builds used
+`fopen` and so never produced a log; that was a bug.
 
 ## First run, in this order
 
-**0. If the game crashes at launch**, find where, in this order. Each step is one edit and one launch.
-
-1. Put a `;` in front of the `hitman3_move.prx` line in `/data/GoldHEN/plugins.ini`. If the game still crashes, the
-   plugin is not the cause.
-2. Replace that line with `/data/GoldHEN/plugins/hitman3_probe.prx=1` (copy `hitman3_probe.prx` from the release into
-   `/data/GoldHEN/plugins/`). The probe is the smallest possible plugin built the same way: it only shows the popup
-   `hitman3_probe: plugin_load ran`. Crash = the loading path or this game does not like any plugin from this
-   toolchain. No crash and the popup shows = the build and loading are fine.
-3. Put the `hitman3_move.prx` line back. Popups appear one after another; the last one you saw is how far it got:
-
-| Popup | Meaning |
-|---|---|
-| `hitman3_move: plugin_load reached` | The plugin loaded and its entry ran. Nothing after it = the crash is in reading the INI, loading libScePad or installing the pad hooks. |
-| `hitman3_move: ready, N of 2 pad hooks, ...` | The hooks are in. A crash after this is in the hook path or the Move part. |
-| `hitman3_move: Move source started` / `Move 0 connected` | The Move part runs. |
-
-No popup at all with step 2 passing = the crash is before `plugin_load` (the file itself).
-
-The INI bisect switches (`/data/GoldHEN/hitman3_move.ini`, `[general]`):
+**0. If the game crashes at launch**, tell me the last popup you saw, or that you saw none, and send the log if it
+exists. Without a plugin the game must start: put a `;` in front of the `hitman3_move.prx` line in
+`/data/GoldHEN/plugins.ini` to check that first. The INI switches in `[general]` narrow it down further:
 
 | Setting | What is active | If it still crashes |
 |---|---|---|
-| `enabled = off` | Only the plugin file loading and reading the INI. | The `.prx` itself is the problem. |
-| `enabled = on`, `move_enabled = off` | Plus the libScePad load and the pad hooks, as pass-through. | The pad hook is the problem. |
-| `enabled = on`, `move_enabled = on` | Plus the Move source, which starts `move_start_delay_ms` after the first pad read. | The Move part is the problem; try a larger delay. |
-
-`/data/GoldHEN/hitman3_move.log` (or `/data/hitman3_move.log` if the first path cannot be written) is written one
-line at a time and survives a crash; its last line names the stage. `notifications = off` silences all popups except
-the first one.
+| `enabled = off` | Only the plugin file, its thread, reading the INI. | The `.prx` or its thread start is the problem. |
+| `activate = vr`, game not in VR | Plus polling the module list. | Polling the module list is the problem. |
+| `move_enabled = off` | Plus libScePad and the pad hooks, as pass-through. | The pad hook is the problem. |
+| `move_enabled = on` | Plus the Move library. | The Move part is the problem; try a larger `move_start_delay_ms`. |
 
 **1. Check the hook layer.** Start the game and open the log. For each of `scePadReadState` and `scePadRead` you
 should see `<name> at 0x..., first bytes: ...` and then `<name> hooked (x64|x32 ...)` or `<name> not hooked: <reason>`.
@@ -126,7 +129,7 @@ After the game reads the pad, `first <name> call: ...` appears. Success is at le
 says `not hooked`, send me its `first bytes:` line and the reason.
 
 **2. Check the Move reader.** Set `sensor_debug = on`, switch on the Move(s), start the game. The Move lines appear
-about `move_start_delay_ms` after the first pad read. Expected log lines:
+about `move_start_delay_ms` after the pad hooks go in. Expected log lines:
 
 - `libSceMove loaded (module N)`, `Move user id 0x...`, then `Move slot 0 opened (handle N)`.
 - If the load or an export fails, the line names it. `already opened (probably by the game)` means the game holds
@@ -234,8 +237,8 @@ The PS Move has no PS button in the data libSceMove reports, so there is no `btn
     cmake -S . -B build -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK
     cmake --build build && ./build/hm_tests
 
-Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 151
-instead of 165.
+Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 149
+instead of 163.
 
 ## Pad layout provenance
 

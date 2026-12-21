@@ -13,10 +13,6 @@ Runtime::~Runtime() { Stop(); }
 
 bool Runtime::Start() {
     SpinGuard guard(lock_);
-    return StartLocked();
-}
-
-bool Runtime::StartLocked() {
     if (active_.load(std::memory_order_acquire)) return true;
 
     if (!config_.enabled) {
@@ -47,51 +43,7 @@ bool Runtime::StartLocked() {
     return true;
 }
 
-bool Runtime::ArmLazyStart() {
-    if (!config_.enabled || !config_.moveEnabled) return false;
-    lazyAttemptsLeft_.store(kLazyMaxAttempts, std::memory_order_relaxed);
-    lazyDueUs_.store(kNotScheduled, std::memory_order_relaxed);
-    lazyArmed_.store(true, std::memory_order_release);
-    return true;
-}
-
-void Runtime::MaybeLazyStart(std::uint64_t nowUs) {
-    std::uint64_t due = lazyDueUs_.load(std::memory_order_acquire);
-    if (due == kNotScheduled) {
-        // The first pad read starts the countdown. Nothing Move-related runs on this call.
-        const std::uint64_t first = nowUs + static_cast<std::uint64_t>(config_.moveStartDelayMs) * 1000ull;
-        lazyDueUs_.compare_exchange_strong(due, first, std::memory_order_acq_rel);
-        return;
-    }
-    if (nowUs < due) return;
-    // Exactly one thread wins an attempt; the others keep passing through while it runs.
-    if (!lazyDueUs_.compare_exchange_strong(due, nowUs + kLazyRetryUs, std::memory_order_acq_rel)) return;
-    LazyStartAttempt();
-}
-
-void Runtime::LazyStartAttempt() {
-    SpinGuard guard(lock_);
-    if (!lazyArmed_.load(std::memory_order_acquire)) return;  // Stop() or an earlier success got here first
-
-    const int left = lazyAttemptsLeft_.fetch_sub(1, std::memory_order_acq_rel);
-    if (left <= 0) {
-        lazyArmed_.store(false, std::memory_order_release);
-        return;
-    }
-    Logf("starting the Move source (attempt %d of %d)", kLazyMaxAttempts - left + 1, kLazyMaxAttempts);
-    if (StartLocked()) {
-        lazyArmed_.store(false, std::memory_order_release);
-        Logf("Move source running");
-        return;
-    }
-    if (left == 1) {
-        lazyArmed_.store(false, std::memory_order_release);
-        Logf("Move source did not start after %d attempts: giving up, the pad passes through unchanged", kLazyMaxAttempts);
-    }
-}
-
 void Runtime::Stop() {
-    lazyArmed_.store(false, std::memory_order_release);
     active_.store(false, std::memory_order_release);
     SpinGuard guard(lock_);
     active_.store(false, std::memory_order_release);  // a start that finished while we waited must not leave injection on
@@ -100,10 +52,7 @@ void Runtime::Stop() {
 }
 
 std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padConnected, std::uint64_t nowUs) {
-    if (!active_.load(std::memory_order_acquire)) {
-        if (lazyArmed_.load(std::memory_order_acquire)) MaybeLazyStart(nowUs);
-        return std::nullopt;
-    }
+    if (!active_.load(std::memory_order_acquire)) return std::nullopt;
 
     SpinGuard guard(lock_);
     if (!active_.load(std::memory_order_acquire)) return std::nullopt;

@@ -186,6 +186,31 @@ TEST(ini_old_hook_selftest_key_is_accepted_and_ignored) {
     CHECK(bad.warningCount == 1);
 }
 
+TEST(ini_activate_mode_and_delay) {
+    const Config defaults = ParseConfig("").config;
+    CHECK(defaults.activation.mode == ActivateMode::Vr);
+    CHECK(defaults.activation.delaySeconds == 10);
+
+    const ParseResult a = ParseConfig("[general]\nactivate = DELAY\nactivate_delay_s = 45\n");
+    CHECK(a.warningCount == 0);
+    CHECK(a.config.activation.mode == ActivateMode::Delay);
+    CHECK(a.config.activation.delaySeconds == 45);
+
+    const ParseResult b = ParseConfig("[general]\nactivate = now\nactivate_delay_s = 0\n");
+    CHECK(b.warningCount == 0 && b.config.activation.mode == ActivateMode::Now && b.config.activation.delaySeconds == 0);
+
+    const ParseResult c = ParseConfig("[general]\nactivate = boot\n");
+    CHECK(c.warningCount == 1);
+    CHECK(c.config.activation.mode == ActivateMode::Vr);
+
+    for (const char* bad : {"601", "-1", "abc", "2.5", ""}) {
+        const ParseResult r = ParseConfig(std::string("[general]\nactivate_delay_s = ") + bad + "\n");
+        CHECK(r.warningCount == 1);
+        CHECK(r.config.activation.delaySeconds == 10);
+    }
+    CHECK(ParseConfig("[general]\nactivate_delay_s = 600\n").warningCount == 0);
+}
+
 TEST(ini_notifications_flag) {
     CHECK(ParseConfig("").config.notifications);
     const ParseResult r = ParseConfig("[general]\nnotifications = off\n");
