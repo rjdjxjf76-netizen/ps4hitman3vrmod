@@ -80,7 +80,10 @@ constexpr std::uint32_t kBootGraceUs = 5'000'000;     // nothing is touched for 
 constexpr std::uint32_t kPollIntervalUs = 1'000'000;  // activation trigger polling
 constexpr std::uint32_t kMoveRetryUs = 5'000'000;
 constexpr int kMoveStartAttempts = 3;
-constexpr std::size_t kMaxModules = 128;
+// GoldHEN's own loader passes sizeof(array) (bytes) as the size argument of sceKernelGetModuleList, the Sony
+// documentation counts elements. The array holds 1024 entries so that 1024 is a safe number under either reading
+// (under the byte reading it still allows 256 modules).
+constexpr std::size_t kMaxModules = 1024;
 constexpr std::size_t kThreadStackBytes = 256 * 1024;
 
 std::atomic<int> g_state{kNotLoaded};

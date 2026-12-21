@@ -55,6 +55,14 @@ jobs:
             -isysroot "$OO_PS4_TOOLCHAIN" -isystem "$OO_PS4_TOOLCHAIN/include" -isystem "$OO_PS4_TOOLCHAIN/include/c++/v1" \
             tools/check_notify_abi.cpp
 
+      # GoldHEN's loader finds a plugin by these exported names and skips it silently when one is missing.
+      - name: Check the exported plugin entry points
+        run: |
+          llvm-nm -D --defined-only out/hitman3_move.elf | sort
+          for sym in g_pluginName plugin_load plugin_unload; do
+            llvm-nm -D --defined-only out/hitman3_move.elf | grep -qw "$sym" || { echo "missing export: $sym"; exit 1; }
+          done
+
       # Facts for checking the plugin against the toolchain (read in the run log, not shipped).
       - name: Inspect the linked ELF and the toolchain's notification struct
         run: |
