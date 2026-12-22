@@ -132,6 +132,21 @@ bool ScanModules(bool logNames) {
     return vr;
 }
 
+// The module list above only shows the game's own modules (console log, build-13: eboot.bin and three .prx), so a
+// system library like libSceHmd never appears in it. Ask the sysmodule service about PSVR instead.
+extern "C" std::int32_t HmSysmoduleIsLoaded(std::uint32_t id) __asm__("sceSysmoduleIsLoaded");
+constexpr std::uint32_t kSysmoduleHmd = 0x00D4;  // OpenOrbis orbis/_types/sysmodule.h: ORBIS_SYSMODULE_HMD
+
+bool IsHmdSysmoduleLoaded() {
+    static std::int32_t lastLogged = 1;  // sceSysmoduleIsLoaded returns 0 or a negative code, never 1
+    const std::int32_t ret = HmSysmoduleIsLoaded(kSysmoduleHmd);
+    if (ret != lastLogged) {
+        lastLogged = ret;
+        hm::Logf("sceSysmoduleIsLoaded(HMD) = 0x%x", static_cast<unsigned>(ret));
+    }
+    return ret == 0;
+}
+
 // Mirrors what GoldHEN's gamepad_helper does before hooking the pad library.
 void EnsurePadLibraryLoaded() {
     const char* const word = sceKernelGetFsSandboxRandomWord();
@@ -170,7 +185,7 @@ bool WaitForActivation(const hm::Config& config) {
     if (vrMode) {
         (void)ScanModules(true);  // one full listing for the log
         hm::orbis::Notify("hitman3_move [3]: waiting for VR mode, nothing is installed yet");
-        hm::Logf("waiting for a libSceHmd module (activate = vr, fallback after %d s)",
+        hm::Logf("waiting for libSceHmd to be loaded (activate = vr, fallback after %d s)",
                  static_cast<int>(config.activation.fallbackSeconds));
     } else if (gate.phase() == hm::ActivationGate::Phase::Counting) {
         std::snprintf(text, sizeof(text), "hitman3_move [3]: starting in %d s", static_cast<int>(config.activation.delaySeconds));
@@ -179,7 +194,7 @@ bool WaitForActivation(const hm::Config& config) {
 
     hm::ActivationGate::Phase last = gate.phase();
     for (;;) {
-        const bool vrLoaded = vrMode && ScanModules(false);
+        const bool vrLoaded = vrMode && (IsHmdSysmoduleLoaded() || ScanModules(false));
         const hm::ActivationGate::Phase phase = gate.Update(hm::orbis::NowMicroseconds(), vrLoaded);
         if (phase != last) {
             if (last == hm::ActivationGate::Phase::Waiting) {  // leaves Waiting by the VR trigger or by the fallback

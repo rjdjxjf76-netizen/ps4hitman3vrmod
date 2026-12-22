@@ -47,11 +47,13 @@ struct HookSlot {
     const char* name;
     bool installed;
     std::atomic<bool> seenFirstCall;
+    int extraArg;  // index of the argument a forwarder export sets to 0: 2 for ReadState, 3 for Read
+    std::atomic<std::uint64_t> forwardTarget;  // non-zero = call this instead of the SDK's stub
 };
 
 // Constant-initialized: no global constructor has to run for these.
-HookSlot g_readState = {{}, "scePadReadState", false, {false}};
-HookSlot g_read = {{}, "scePadRead", false, {false}};
+HookSlot g_readState = {{}, "scePadReadState", false, {false}, 2, {0}};
+HookSlot g_read = {{}, "scePadRead", false, {false}, 3, {0}};
 
 std::atomic<Runtime*> g_runtime{nullptr};
 std::atomic<bool> g_loggedUnset{false};
@@ -66,6 +68,21 @@ constexpr hm::StickPolicy kPolicy{};
 
 using ReadStateFn = std::int32_t (*)(std::int32_t, PadData*);
 using ReadFn = std::int32_t (*)(std::int32_t, PadData*, std::int32_t);
+// What the forwarder exports jump to: the public arguments plus the one they set to 0.
+using ReadStateTargetFn = std::int32_t (*)(std::int32_t, PadData*, std::int32_t);
+using ReadTargetFn = std::int32_t (*)(std::int32_t, PadData*, std::int32_t, std::int32_t);
+
+std::int32_t OriginalReadState(std::int32_t handle, PadData* data) {
+    const std::uint64_t target = g_readState.forwardTarget.load(std::memory_order_acquire);
+    if (target != 0) return reinterpret_cast<ReadStateTargetFn>(target)(handle, data, 0);
+    return Detour_Stub(&g_readState.detour, ReadStateFn, handle, data);
+}
+
+std::int32_t OriginalRead(std::int32_t handle, PadData* data, std::int32_t count) {
+    const std::uint64_t target = g_read.forwardTarget.load(std::memory_order_acquire);
+    if (target != 0) return reinterpret_cast<ReadTargetFn>(target)(handle, data, count, 0);
+    return Detour_Stub(&g_read.detour, ReadFn, handle, data, count);
+}
 
 void NoteFirstCall(HookSlot& slot, std::int32_t handle, std::int32_t result, const PadData* data) {
     if (!g_notifiedPadRead.exchange(true)) {
@@ -123,14 +140,14 @@ void Inject(std::int32_t handle, PadData* entries, std::int32_t count) {
 }
 
 std::int32_t ReadStateHook(std::int32_t handle, PadData* data) {
-    const std::int32_t result = Detour_Stub(&g_readState.detour, ReadStateFn, handle, data);
+    const std::int32_t result = OriginalReadState(handle, data);
     NoteFirstCall(g_readState, handle, result, data);
     if (result == 0) Inject(handle, data, 1);
     return result;
 }
 
 std::int32_t ReadHook(std::int32_t handle, PadData* data, std::int32_t count) {
-    const std::int32_t result = Detour_Stub(&g_read.detour, ReadFn, handle, data, count);
+    const std::int32_t result = OriginalRead(handle, data, count);
     NoteFirstCall(g_read, handle, result, data);
     if (result > 0) Inject(handle, data, result);
     return result;
@@ -162,6 +179,32 @@ bool InstallSlot(HookSlot& slot, std::uint64_t function, void* hook) {
     if (choice.mode == HookMode::None) {
         hm::Logf("%s not hooked: %s", slot.name, choice.reason);
         return false;
+    }
+
+    if (choice.mode == HookMode::Forwarder) {
+        if (choice.zeroedArg != slot.extraArg) {
+            hm::Logf("%s not hooked: its forwarder clears argument %d, expected %d", slot.name, choice.zeroedArg,
+                     slot.extraArg);
+            return false;
+        }
+        if (sceKernelMprotect(reinterpret_cast<void*>(function), choice.stolen, VM_PROT_ALL) != 0) {
+            hm::Logf("%s not hooked: cannot make its code writable", slot.name);
+            return false;
+        }
+        // Published before the patch: the game can call the hook as soon as the jump is written.
+        slot.forwardTarget.store(choice.forwardTarget, std::memory_order_release);
+        if (!WriteForwarderPatch(reinterpret_cast<std::uint8_t*>(function), reinterpret_cast<std::uint64_t>(hook))) {
+            slot.forwardTarget.store(0, std::memory_order_release);
+            hm::Logf("%s not hooked: could not patch the forwarder (not 16-byte aligned, or it changed)", slot.name);
+            return false;
+        }
+        std::uint8_t patched[16];
+        ReadCode(nullptr, function, patched, sizeof(patched));
+        FormatHex(patched, 16, hex, sizeof(hex));
+        hm::Logf("%s hooked (forwarder to %p), bytes now: %s", slot.name,
+                 reinterpret_cast<void*>(choice.forwardTarget), hex);
+        slot.installed = true;
+        return true;
     }
 
     Detour_Construct(&slot.detour, choice.mode == HookMode::X64 ? DetourMode_x64 : DetourMode_x32);

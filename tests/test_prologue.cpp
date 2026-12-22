@@ -7,6 +7,10 @@
 #include <map>
 #include <vector>
 
+#if defined(__linux__) && defined(__x86_64__)
+#include <sys/mman.h>
+#endif
+
 #include "prologue_plan.hpp"
 #include "test_framework.hpp"
 
@@ -165,3 +169,122 @@ TEST(plan_sib_absolute_operand_is_not_mistaken_for_rip_relative) {
     CHECK(c.mode == HookMode::X64);
     CHECK(c.stolen == 14);
 }
+
+// The two tests below use the exact bytes and addresses from the console log sent with build-13.
+TEST(plan_console_scePadReadState_is_a_forwarder) {
+    FakeCode code;
+    code.Put(0x8004c60a0, {0x31, 0xD2, 0xE9, 0x49, 0xEC, 0xFF, 0xFF, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90});
+    const HookChoice c = ChooseHook(0x8004c60a0, code.Reader());
+    CHECK(c.mode == HookMode::Forwarder);
+    CHECK(c.forwardTarget == 0x8004c4cf0);
+    CHECK(c.zeroedArg == 2);
+    CHECK(c.stolen == 14);
+}
+
+TEST(plan_console_scePadRead_is_a_forwarder) {
+    FakeCode code;
+    code.Put(0x8004c60b0, {0x31, 0xC9, 0xE9, 0xE9, 0xED, 0xFF, 0xFF, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90});
+    const HookChoice c = ChooseHook(0x8004c60b0, code.Reader());
+    CHECK(c.mode == HookMode::Forwarder);
+    CHECK(c.forwardTarget == 0x8004c4ea0);
+    CHECK(c.zeroedArg == 3);
+}
+
+TEST(plan_forwarder_with_a_forward_jump) {
+    FakeCode code;
+    code.Put(kFn, {0x31, 0xD2, 0xE9, 0x00, 0x01, 0x00, 0x00});  // jmp +0x100
+    const HookChoice c = ChooseHook(kFn, code.Reader());
+    CHECK(c.mode == HookMode::Forwarder);
+    CHECK(c.forwardTarget == kFn + 7 + 0x100);
+}
+
+TEST(plan_forwarder_followed_by_code_is_refused) {
+    FakeCode code;
+    // only one padding byte, then another function starts inside the 14 bytes that would be overwritten
+    code.Put(kFn, {0x31, 0xD2, 0xE9, 0x00, 0x01, 0x00, 0x00, 0x90, 0x55, 0x48, 0x89, 0xE5});
+    CHECK(ChooseHook(kFn, code.Reader()).mode == HookMode::None);
+}
+
+TEST(plan_forwarder_with_a_far_or_self_target_is_refused) {
+    FakeCode far;
+    far.Put(kFn, {0x31, 0xD2, 0xE9, 0x00, 0x00, 0x00, 0x10});  // +256 MiB
+    CHECK(ChooseHook(kFn, far.Reader()).mode == HookMode::None);
+    FakeCode self;
+    self.Put(kFn, {0x31, 0xD2, 0xE9, 0x00, 0x00, 0x00, 0x00});  // lands inside the bytes being overwritten
+    CHECK(ChooseHook(kFn, self.Reader()).mode == HookMode::None);
+}
+
+TEST(plan_other_register_clear_before_a_jump_is_not_a_forwarder) {
+    FakeCode code;
+    code.Put(kFn, {0x31, 0xC0, 0xE9, 0x00, 0x01, 0x00, 0x00});  // xor eax,eax
+    CHECK(ChooseHook(kFn, code.Reader()).mode == HookMode::None);
+}
+
+#if defined(__linux__) && defined(__x86_64__)
+namespace {
+
+// Stand-ins for libScePad's internal function and for the plugin's hook. Same calling convention as on the console.
+int g_extraSeen = -1;
+int g_hookCalls = 0;
+std::uint64_t g_target = 0;
+
+int RealImpl(int handle, void* /*data*/, int extra) {
+    g_extraSeen = extra;
+    return handle + 1000;
+}
+
+int TestHook(int handle, void* data) {
+    ++g_hookCalls;
+    return reinterpret_cast<int (*)(int, void*, int)>(g_target)(handle, data, 0) + 1;
+}
+
+bool RealRead(void* /*context*/, std::uint64_t address, std::uint8_t* out, std::size_t count) {
+    std::memcpy(out, reinterpret_cast<const void*>(address), count);
+    return true;
+}
+
+}  // namespace
+
+// Runs real machine code: a forwarder is called, patched, and called again.
+TEST(forwarder_patch_redirects_a_running_forwarder_and_the_hook_reaches_the_original) {
+    void* const mapping = mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(mapping != MAP_FAILED);
+    if (mapping == MAP_FAILED) return;
+    auto* const page = static_cast<std::uint8_t*>(mapping);
+    std::memset(page, 0x90, 4096);
+
+    // page+0x100: mov rax, RealImpl ; jmp rax
+    const std::uint64_t impl = reinterpret_cast<std::uint64_t>(&RealImpl);
+    page[0x100] = 0x48;
+    page[0x101] = 0xB8;
+    std::memcpy(page + 0x102, &impl, 8);
+    page[0x10A] = 0xFF;
+    page[0x10B] = 0xE0;
+    // page+0x200: xor edx,edx ; jmp page+0x100 ; nop...
+    const std::int32_t rel = 0x100 - 0x207;
+    const std::uint8_t head[3] = {0x31, 0xD2, 0xE9};
+    std::memcpy(page + 0x200, head, 3);
+    std::memcpy(page + 0x203, &rel, 4);
+
+    auto* const exported = reinterpret_cast<int (*)(int, void*)>(page + 0x200);
+    CHECK(exported(5, nullptr) == 1005);
+    CHECK(g_extraSeen == 0);
+    CHECK(g_hookCalls == 0);
+
+    const HookChoice c = ChooseHook(reinterpret_cast<std::uint64_t>(page + 0x200), CodeReader{nullptr, &RealRead});
+    CHECK(c.mode == HookMode::Forwarder);
+    CHECK(c.forwardTarget == reinterpret_cast<std::uint64_t>(page + 0x100));
+    g_target = c.forwardTarget;
+    g_extraSeen = -1;
+
+    CHECK(WriteForwarderPatch(page + 0x200, reinterpret_cast<std::uint64_t>(&TestHook)));
+    CHECK(exported(5, nullptr) == 1006);
+    CHECK(g_hookCalls == 1);
+    CHECK(g_extraSeen == 0);
+    CHECK(page[0x20E] == 0x90 && page[0x20F] == 0x90 && page[0x210] == 0x90);  // nothing past the 14 bytes changed
+
+    CHECK(!WriteForwarderPatch(page + 0x301, reinterpret_cast<std::uint64_t>(&TestHook)));  // unaligned: refused
+    CHECK(page[0x301] == 0x90);
+    munmap(mapping, 4096);
+}
+#endif

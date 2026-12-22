@@ -12,7 +12,7 @@ game sees:
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 172 tests pass with the SDK, 158 without (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 179 tests pass with the SDK, 158 without (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
@@ -95,9 +95,10 @@ start one background thread, a second popup (`loaded, idle until VR`). The threa
 
 1. waits about 5 seconds, then reads the INI (if there is one);
 2. waits for the activation trigger, `activate` in `[general]`. The default `vr` waits until the game has loaded a
-   PSVR library (a module whose name contains `libSceHmd`), then waits `activate_delay_s` (10) more seconds. Whether
-   Hitman 3 loads that module only when VR starts is NOT verified; the log lists every module name it sees. If no
-   such module shows up within `activate_fallback_s` (45) seconds of reading the INI, it starts anyway (0 turns that
+   PSVR library (`sceSysmoduleIsLoaded` for `libSceHmd`), then waits `activate_delay_s` (10) more seconds. Whether
+   Hitman 3 loads that library only when VR starts is NOT verified; the log shows the return code each time it
+   changes. If no
+such module shows up within `activate_fallback_s` (45) seconds of reading the INI, it starts anyway (0 turns that
    off). `delay` starts a fixed time after load, `now` starts right after step 1;
 3. only then loads libScePad, installs the two pad hooks, waits `move_start_delay_ms` (3000) and starts the Move
    library (`sceMoveInit`, opens slots 0 and 1). The Move start is retried up to 3 times, 5 s apart.
@@ -139,7 +140,7 @@ exists. Without a plugin the game must start: put a `;` in front of the `hitman3
 | `move_enabled = on` | Plus the Move library. | The Move part is the problem; try a larger `move_start_delay_ms`. |
 
 **1. Check the hook layer.** Start the game and open the log. For each of `scePadReadState` and `scePadRead` you
-should see `<name> at 0x..., first bytes: ...` and then `<name> hooked (x64|x32 ...)` or `<name> not hooked: <reason>`.
+should see `<name> at 0x..., first bytes: ...` and then `<name> hooked (x64|x32|forwarder ...)` or `<name> not hooked: <reason>`.
 After the game reads the pad, `first <name> call: ...` appears. Success is at least one `hooked` line and a
 `first ... call` line for the function the game really uses, with the game behaving exactly as before. If a function
 says `not hooked`, send me its `first bytes:` line and the reason.
@@ -254,7 +255,7 @@ The PS Move has no PS button in the data libSceMove reports, so there is no `btn
     cmake --build build && ./build/hm_tests
 
 Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 158
-instead of 172.
+instead of 179.
 
 ## Pad layout provenance
 
