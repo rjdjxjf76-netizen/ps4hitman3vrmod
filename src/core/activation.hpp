@@ -15,6 +15,9 @@ enum class ActivateMode : std::uint8_t {
 struct ActivationSettings {
     ActivateMode mode = ActivateMode::Vr;
     std::int32_t delaySeconds = 10;  // 0..600
+    // Vr mode only: if no VR module has been seen this many seconds after the gate was created, open anyway
+    // (the VR module name is unverified on a console, so detection can fail). 0 = never fall back.
+    std::int32_t fallbackSeconds = 45;  // 0..3600
 };
 
 // true if a loaded module's name is a PSVR (HMD) library: libSceHmd, libSceHmdSetupDialog, libSceHmd3da, ...
@@ -33,13 +36,17 @@ public:
     Phase Update(std::uint64_t nowUs, bool vrModuleLoaded);
 
     [[nodiscard]] Phase phase() const { return phase_; }
+    // true if the gate opened because the fallback time ran out, not because a VR module was seen.
+    [[nodiscard]] bool viaFallback() const { return viaFallback_; }
     // Microseconds from `nowUs` until the gate opens (0 when open or still waiting for the trigger).
     [[nodiscard]] std::uint64_t RemainingUs(std::uint64_t nowUs) const;
 
 private:
     ActivationSettings settings_;
     Phase phase_ = Phase::Waiting;
+    std::uint64_t startUs_ = 0;
     std::uint64_t openAtUs_ = 0;
+    bool viaFallback_ = false;
 };
 
 }  // namespace hm

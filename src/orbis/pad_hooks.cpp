@@ -24,6 +24,7 @@
 #include "Utilities.h"
 
 #include "log.hpp"
+#include "notify.hpp"
 #include "pad_abi.hpp"
 #include "pad_apply.hpp"
 #include "platform_io.hpp"
@@ -55,6 +56,10 @@ HookSlot g_read = {{}, "scePadRead", false, {false}};
 std::atomic<Runtime*> g_runtime{nullptr};
 std::atomic<bool> g_loggedUnset{false};
 std::atomic<bool> g_loggedFirstOverlay{false};
+std::atomic<bool> g_notifiedPadRead{false};      // popup [6]
+std::atomic<bool> g_notifiedInputApplied{false};  // popup [11]
+std::atomic<bool> g_notifiedIntercepted{false};
+std::atomic<std::int32_t> g_loggedDisconnected{0};
 
 constexpr hm::PadBitTable kBits = MakePadBitTable();
 constexpr hm::StickPolicy kPolicy{};
@@ -63,6 +68,12 @@ using ReadStateFn = std::int32_t (*)(std::int32_t, PadData*);
 using ReadFn = std::int32_t (*)(std::int32_t, PadData*, std::int32_t);
 
 void NoteFirstCall(HookSlot& slot, std::int32_t handle, std::int32_t result, const PadData* data) {
+    if (!g_notifiedPadRead.exchange(true)) {
+        char text[120];
+        std::snprintf(text, sizeof(text), "hitman3_move [6]: the game is reading the pad (%s, handle %d, connected %d)",
+                      slot.name, static_cast<int>(handle), data != nullptr ? static_cast<int>(data->connected) : -1);
+        Notify(text);
+    }
     if (slot.seenFirstCall.exchange(true)) return;
     hm::Logf("first %s call: handle=%d result=%d connected=%d buttons=0x%x", slot.name, static_cast<int>(handle),
              static_cast<int>(result), data != nullptr ? static_cast<int>(data->connected) : -1,
@@ -75,16 +86,39 @@ void Inject(std::int32_t handle, PadData* entries, std::int32_t count) {
     if (count > kMaxEntries) count = kMaxEntries;
 
     const auto overlay = runtime->OverlayFor(handle, entries[0].connected != 0, NowMicroseconds());
-    if (!overlay) return;
+    if (!overlay) {
+        if (entries[0].connected == 0 && g_loggedDisconnected.fetch_add(1) < 3) {
+            hm::Logf("pad handle %d reads as not connected: Move input is only added to a connected pad",
+                     static_cast<int>(handle));
+        }
+        return;
+    }
 
     if (!g_loggedFirstOverlay.exchange(true)) hm::Logf("first overlay applied (handle %d)", static_cast<int>(handle));
 
+    const bool hasInput = hm::HasInput(*overlay);
+    bool applied = false;
     for (std::int32_t i = 0; i < count; ++i) {
         if ((entries[i].buttons & padbit::kIntercepted) != 0) continue;  // the system owns the pad right now
+        applied = true;
         const hm::ApplyReport report = hm::ApplyOverlay(entries[i], *overlay, kBits, kPolicy);
         if (report.unsetButtons != 0 && !g_loggedUnset.exchange(true)) {
             hm::Logf("pad bit table has unset buttons, mask 0x%x", static_cast<unsigned>(report.unsetButtons));
         }
+    }
+
+    if (!hasInput) return;
+    char text[120];
+    if (applied) {
+        if (!g_notifiedInputApplied.exchange(true)) {
+            std::snprintf(text, sizeof(text), "hitman3_move [11]: Move input applied to the pad (handle %d)",
+                          static_cast<int>(handle));
+            Notify(text);
+        }
+    } else if (!g_notifiedIntercepted.exchange(true)) {
+        std::snprintf(text, sizeof(text), "hitman3_move: Move input seen but the system owns the pad (handle %d)",
+                      static_cast<int>(handle));
+        Notify(text);
     }
 }
 

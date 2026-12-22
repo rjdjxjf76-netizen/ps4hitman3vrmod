@@ -93,6 +93,10 @@ struct ControllerRuntime {
 [[nodiscard]] PadOverlay BuildOverlay(const MoveSample& sample, const ControllerProfile& profile,
                                       ControllerRuntime& runtime, float dtSeconds);
 
+// true if applying the overlay would visibly change the pad: a button, a pulled trigger, a deflected aim stick or
+// forward walking. A controller that is connected but idle (triggers at 0, stick near 0) gives false.
+[[nodiscard]] bool HasInput(const PadOverlay& overlay);
+
 // Buttons OR together, triggers take the larger value, the stick with the larger magnitude wins, the larger
 // forward walk value wins.
 [[nodiscard]] PadOverlay Combine(const PadOverlay& a, const PadOverlay& b);

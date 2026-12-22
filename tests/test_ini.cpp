@@ -211,6 +211,23 @@ TEST(ini_activate_mode_and_delay) {
     CHECK(ParseConfig("[general]\nactivate_delay_s = 600\n").warningCount == 0);
 }
 
+TEST(ini_activate_fallback_seconds) {
+    CHECK(ParseConfig("").config.activation.fallbackSeconds == 45);
+
+    const ParseResult a = ParseConfig("[general]\nactivate_fallback_s = 120\n");
+    CHECK(a.warningCount == 0 && a.config.activation.fallbackSeconds == 120);
+
+    const ParseResult off = ParseConfig("[general]\nactivate_fallback_s = 0\n");
+    CHECK(off.warningCount == 0 && off.config.activation.fallbackSeconds == 0);
+
+    CHECK(ParseConfig("[general]\nactivate_fallback_s = 3600\n").warningCount == 0);
+    for (const char* bad : {"3601", "-1", "abc", "1.5", ""}) {
+        const ParseResult r = ParseConfig(std::string("[general]\nactivate_fallback_s = ") + bad + "\n");
+        CHECK(r.warningCount == 1);
+        CHECK(r.config.activation.fallbackSeconds == 45);
+    }
+}
+
 TEST(ini_notifications_flag) {
     CHECK(ParseConfig("").config.notifications);
     const ParseResult r = ParseConfig("[general]\nnotifications = off\n");

@@ -61,6 +61,9 @@ struct Slot {
     std::uint64_t nextSensorLogUs = 0;
     std::int32_t lastStatus = kStatusUnknown;
     FreshnessTracker fresh{};
+    bool notifiedOpenError = false;  // each of these popups is shown once per slot
+    bool notifiedData = false;
+    bool notifiedButton = false;
 };
 
 const char* StatusText(std::int32_t status) {
@@ -101,7 +104,7 @@ public:
     bool Start() override {
         if (started_) return true;
         const bool ok = StartImpl();
-        Notify(ok ? "hitman3_move: Move source started" : "hitman3_move: Move source failed to start (see the log)");
+        Notify(ok ? "hitman3_move [7]: Move source started" : "hitman3_move: Move source failed to start (see the log)");
         return ok;
     }
 
@@ -171,6 +174,7 @@ public:
             out[i] = ToSample(data, fresh);
             if (out[i].connected) Note(i, slot, moveerr::kOk);
             else Note(i, slot, fresh ? kStatusImplausible : kStatusStale);
+            if (out[i].connected) NotifyProgress(i, slot, data, out[i]);
 
             if (options_.sensorLog && out[i].connected && now >= slot.nextSensorLogUs) {
                 slot.nextSensorLogUs = now + kSensorLogIntervalUs;
@@ -235,6 +239,13 @@ private:
         const std::int32_t handle = api_.open(userId_, kStandardDevice, static_cast<std::int32_t>(index));
         if (handle < 0) {
             Note(index, slot, handle);
+            if (!slot.notifiedOpenError) {
+                slot.notifiedOpenError = true;
+                char text[120];
+                std::snprintf(text, sizeof(text), "hitman3_move: Move %zu could not be opened: %s (0x%x)", index,
+                              StatusText(handle), static_cast<unsigned>(handle));
+                Notify(text);
+            }
             return;
         }
         slot.handle = handle;
@@ -242,8 +253,24 @@ private:
         slot.lastStatus = kStatusUnknown;
         hm::Logf("Move slot %zu opened (handle %d)", index, static_cast<int>(handle));
         char text[64];
-        std::snprintf(text, sizeof(text), "hitman3_move: Move %zu connected", index);
+        std::snprintf(text, sizeof(text), "hitman3_move [8]: Move %zu connected", index);
         Notify(text);
+    }
+
+    // One popup each for: the first sample that carries data, and the first sample with a button or the trigger.
+    static void NotifyProgress(std::size_t index, Slot& slot, const MoveData& data, const hm::MoveSample& sample) {
+        char text[120];
+        if (!slot.notifiedData) {
+            slot.notifiedData = true;
+            std::snprintf(text, sizeof(text), "hitman3_move [9]: Move %zu is sending data", index);
+            Notify(text);
+        }
+        if (!slot.notifiedButton && (sample.buttons != 0 || sample.trigger > 0.1f)) {
+            slot.notifiedButton = true;
+            std::snprintf(text, sizeof(text), "hitman3_move [10]: Move %zu input seen (raw buttons 0x%04x, T %u)", index,
+                          static_cast<unsigned>(data.buttonData.buttons), static_cast<unsigned>(data.buttonData.analogT));
+            Notify(text);
+        }
     }
 
     // Logs a slot's status only when it changes, so a Move that is simply not there does not flood the log.

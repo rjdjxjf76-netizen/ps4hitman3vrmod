@@ -169,10 +169,11 @@ bool WaitForActivation(const hm::Config& config) {
 
     if (vrMode) {
         (void)ScanModules(true);  // one full listing for the log
-        hm::orbis::Notify("hitman3_move: waiting for VR mode, nothing is installed yet");
-        hm::Logf("waiting for a libSceHmd module (activate = vr)");
+        hm::orbis::Notify("hitman3_move [3]: waiting for VR mode, nothing is installed yet");
+        hm::Logf("waiting for a libSceHmd module (activate = vr, fallback after %d s)",
+                 static_cast<int>(config.activation.fallbackSeconds));
     } else if (gate.phase() == hm::ActivationGate::Phase::Counting) {
-        std::snprintf(text, sizeof(text), "hitman3_move: starting in %d s", static_cast<int>(config.activation.delaySeconds));
+        std::snprintf(text, sizeof(text), "hitman3_move [3]: starting in %d s", static_cast<int>(config.activation.delaySeconds));
         hm::orbis::Notify(text);
     }
 
@@ -181,11 +182,18 @@ bool WaitForActivation(const hm::Config& config) {
         const bool vrLoaded = vrMode && ScanModules(false);
         const hm::ActivationGate::Phase phase = gate.Update(hm::orbis::NowMicroseconds(), vrLoaded);
         if (phase != last) {
-            if (last == hm::ActivationGate::Phase::Waiting) {  // only the VR trigger leaves Waiting
-                hm::Logf("VR module detected, starting in %d s", static_cast<int>(config.activation.delaySeconds));
+            if (last == hm::ActivationGate::Phase::Waiting) {  // leaves Waiting by the VR trigger or by the fallback
                 (void)ScanModules(true);
-                std::snprintf(text, sizeof(text), "hitman3_move: VR detected, starting in %d s",
-                              static_cast<int>(config.activation.delaySeconds));
+                if (gate.viaFallback()) {
+                    hm::Logf("no libSceHmd module seen after %d s: starting anyway (activate_fallback_s)",
+                             static_cast<int>(config.activation.fallbackSeconds));
+                    std::snprintf(text, sizeof(text), "hitman3_move [4]: no VR module seen after %d s, starting anyway",
+                                  static_cast<int>(config.activation.fallbackSeconds));
+                } else {
+                    hm::Logf("VR module detected, starting in %d s", static_cast<int>(config.activation.delaySeconds));
+                    std::snprintf(text, sizeof(text), "hitman3_move [4]: VR detected, starting in %d s",
+                                  static_cast<int>(config.activation.delaySeconds));
+                }
                 hm::orbis::Notify(text);
             }
             last = phase;
@@ -222,7 +230,7 @@ void ActivatePlugin(const hm::Config& config) {
         hm::orbis::Notify(summary);
         return;
     }
-    std::snprintf(summary, sizeof(summary), "hitman3_move: %d of 2 pad hooks installed, starting Move in %d ms", hooks,
+    std::snprintf(summary, sizeof(summary), "hitman3_move [5]: %d of 2 pad hooks installed, starting Move in %d ms", hooks,
                   static_cast<int>(config.moveStartDelayMs));
     hm::orbis::Notify(summary);
 
@@ -259,7 +267,7 @@ void* StartupMain(void* /*unused*/) {
 
 // true = the plugin is in a defined state (the start-up thread is running).
 bool Load() {
-    hm::orbis::Notify("hitman3_move: plugin_load reached");  // the very first sign of life
+    hm::orbis::Notify("hitman3_move [1]: plugin_load reached");  // the very first sign of life
 
     OrbisPthreadAttr attr;
     const bool haveAttr = scePthreadAttrInit(&attr) == 0;
@@ -272,7 +280,7 @@ bool Load() {
         hm::orbis::Notify("hitman3_move: could not start the start-up thread, nothing active");
         return false;
     }
-    hm::orbis::Notify("hitman3_move: loaded, idle until VR");
+    hm::orbis::Notify("hitman3_move [2]: loaded, idle until VR");
     return true;
 }
 

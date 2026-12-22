@@ -12,7 +12,7 @@ game sees:
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 163 tests pass (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 172 tests pass with the SDK, 158 without (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
@@ -96,14 +96,30 @@ start one background thread, a second popup (`loaded, idle until VR`). The threa
 1. waits about 5 seconds, then reads the INI (if there is one);
 2. waits for the activation trigger, `activate` in `[general]`. The default `vr` waits until the game has loaded a
    PSVR library (a module whose name contains `libSceHmd`), then waits `activate_delay_s` (10) more seconds. Whether
-   Hitman 3 loads that module only when VR starts is NOT verified; the log lists every module name it sees. `delay`
-   starts a fixed time after load, `now` starts right after step 1;
+   Hitman 3 loads that module only when VR starts is NOT verified; the log lists every module name it sees. If no
+   such module shows up within `activate_fallback_s` (45) seconds of reading the INI, it starts anyway (0 turns that
+   off). `delay` starts a fixed time after load, `now` starts right after step 1;
 3. only then loads libScePad, installs the two pad hooks, waits `move_start_delay_ms` (3000) and starts the Move
    library (`sceMoveInit`, opens slots 0 and 1). The Move start is retried up to 3 times, 5 s apart.
 
-Popups, in order: `plugin_load reached`, `loaded, idle until VR`, `waiting for VR mode, nothing is installed yet`,
-`VR detected, starting in N s`, `N of 2 pad hooks installed, starting Move in N ms`, `Move source started`,
-`Move 0 connected`. The last one you saw is how far it got.
+Popups, numbered, in the order they normally appear. The last number you saw is how far it got:
+
+| # | Popup | Means |
+|---|---|---|
+| 1 | `plugin_load reached` | GoldHEN loaded the file and called it. |
+| 2 | `loaded, idle until VR` | The start-up thread is running. |
+| 3 | `waiting for VR mode, nothing is installed yet` | INI read, waiting for the trigger. |
+| 4 | `VR detected, starting in N s` or `no VR module seen after N s, starting anyway` | The gate opened. |
+| 5 | `N of 2 pad hooks installed, starting Move in N ms` | The hooks are in. |
+| 6 | `the game is reading the pad (fn, handle, connected)` | The game calls a hooked pad function. If this never shows, the game reads the pad some other way. `connected 0` means the pad it reads is not connected. |
+| 7 | `Move source started` | libSceMove loaded and initialised. |
+| 8 | `Move N connected` | `sceMoveOpen` worked for slot N. (`Move N could not be opened: ...` instead means it failed, with the code.) |
+| 9 | `Move N is sending data` | Fresh sensor data is arriving. |
+| 10 | `Move N input seen (raw buttons ...)` | A button or the trigger was pressed on that Move. |
+| 11 | `Move input applied to the pad (handle N)` | The overlay carried input and was merged into the game's pad data. |
+
+If 11 shows and the game still ignores the Move, the game is not looking at the data the hook edits. If
+`Move input seen but the system owns the pad` shows instead, the pad is flagged as intercepted by the system.
 
 Logging goes to `/data/GoldHEN/hitman3_move.log` (or `/data/hitman3_move.log`), written with the kernel file calls
 because GoldHEN's own loader notes that `fopen` for writing is refused inside a game process. The first builds used
@@ -237,8 +253,8 @@ The PS Move has no PS button in the data libSceMove reports, so there is no `btn
     cmake -S . -B build -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK
     cmake --build build && ./build/hm_tests
 
-Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 149
-instead of 163.
+Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 158
+instead of 172.
 
 ## Pad layout provenance
 

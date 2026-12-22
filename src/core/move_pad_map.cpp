@@ -147,4 +147,16 @@ PadOverlay Combine(const PadOverlay& a, const PadOverlay& b) {
     return o;
 }
 
+bool HasInput(const PadOverlay& o) {
+    // An idle but connected Move still reports "active" triggers at 0 and an aim stick near 0, so look at values.
+    constexpr float kTriggerEpsilon = 0.02f;
+    constexpr float kStickEpsilon = 0.05f;
+    if (o.pressMask != 0) return true;
+    if (o.l2Active && std::isfinite(o.l2) && o.l2 > kTriggerEpsilon) return true;
+    if (o.r2Active && std::isfinite(o.r2) && o.r2 > kTriggerEpsilon) return true;
+    if (o.stickActive && Length(o.stick) > kStickEpsilon) return true;
+    if (o.walkActive && std::isfinite(o.walkForward) && o.walkForward > 0.0f) return true;
+    return false;
+}
+
 }  // namespace hm

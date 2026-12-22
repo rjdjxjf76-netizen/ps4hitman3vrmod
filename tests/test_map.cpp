@@ -212,3 +212,57 @@ TEST(map_secondary_profile_forwards_the_face_buttons_too) {
     CHECK(Pressed(o, PadButton::Triangle));
     CHECK(!o.stickActive);  // still no aim from the second Move
 }
+
+TEST(map_has_input_ignores_an_idle_connected_controller) {
+    const ControllerProfile p = DefaultPrimaryProfile();  // trigger -> R2, aim on
+    ControllerRuntime rt;
+    const PadOverlay idle = BuildOverlay(Sample(0, 0.0f), p, rt, 0.016f);
+    CHECK(idle.r2Active);  // active at 0 and an aim stick near 0, yet nothing to see
+    CHECK(!HasInput(idle));
+    CHECK(!HasInput(PadOverlay{}));
+}
+
+TEST(map_has_input_sees_buttons_triggers_sticks_and_walking) {
+    PadOverlay button;
+    button.pressMask = PadButtonBit(PadButton::Cross);
+    CHECK(HasInput(button));
+
+    PadOverlay trigger;
+    trigger.r2Active = true;
+    trigger.r2 = 0.3f;
+    CHECK(HasInput(trigger));
+    trigger.r2 = 0.01f;
+    CHECK(!HasInput(trigger));
+
+    PadOverlay l2;
+    l2.l2Active = true;
+    l2.l2 = 1.0f;
+    CHECK(HasInput(l2));
+
+    PadOverlay stick;
+    stick.stickActive = true;
+    stick.stick = Vec2{0.5f, 0.0f};
+    CHECK(HasInput(stick));
+    stick.stick = Vec2{0.01f, 0.01f};
+    CHECK(!HasInput(stick));
+
+    PadOverlay walk;
+    walk.walkActive = true;
+    walk.walkForward = 0.4f;
+    CHECK(HasInput(walk));
+    walk.walkForward = 0.0f;
+    CHECK(!HasInput(walk));
+
+    PadOverlay garbage;
+    garbage.r2Active = true;
+    garbage.r2 = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!HasInput(garbage));
+}
+
+TEST(map_has_input_follows_a_real_cross_press_through_build_overlay) {
+    const ControllerProfile p = DefaultPrimaryProfile();
+    ControllerRuntime rt;
+    const PadOverlay pressed = BuildOverlay(Sample(MoveButtonBit(MoveButton::Cross), 0.0f), p, rt, 0.016f);
+    CHECK(HasInput(pressed));
+    CHECK(Pressed(pressed, PadButton::Cross));
+}

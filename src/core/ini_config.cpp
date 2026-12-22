@@ -431,6 +431,10 @@ ParseResult ParseConfig(std::string_view text) {
                     std::int32_t seconds = 0;
                     ok = ParseInt32Strict(value, seconds) && seconds >= 0 && seconds <= 600;
                     if (ok) cfg.activation.delaySeconds = seconds;
+                } else if (key == "activate_fallback_s") {
+                    std::int32_t seconds = 0;
+                    ok = ParseInt32Strict(value, seconds) && seconds >= 0 && seconds <= 3600;
+                    if (ok) cfg.activation.fallbackSeconds = seconds;
                 } else if (key == "move_start_delay_ms") {
                     std::int32_t ms = 0;
                     ok = ParseInt32Strict(value, ms) && ms >= 0 && ms <= 60000;
