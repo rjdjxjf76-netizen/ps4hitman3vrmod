@@ -144,3 +144,16 @@ TEST(math_quaternion_helpers) {
     const Quat scaled = Normalized(Quat{0, 0, 0, 5});
     CHECK_NEAR(scaled.w, 1.0, 1e-6);
 }
+
+TEST(math_yaw_of_orientation) {
+    CHECK_NEAR(*hm::YawOf(hm::Quat{}), 0.0, 1e-6);
+    const hm::Quat left = hm::FromRotationVector(hm::Vec3{0.0f, hm::DegToRad(30.0f), 0.0f});
+    CHECK_NEAR(*hm::YawOf(left), hm::DegToRad(30.0f), 1e-5);
+    // looking up or tilting the head does not change the heading
+    const hm::Quat pitch = hm::FromRotationVector(hm::Vec3{hm::DegToRad(40.0f), 0.0f, 0.0f});
+    const hm::Quat roll = hm::FromRotationVector(hm::Vec3{0.0f, 0.0f, hm::DegToRad(25.0f)});
+    CHECK_NEAR(*hm::YawOf(hm::Mul(left, hm::Mul(pitch, roll))), hm::DegToRad(30.0f), 1e-4);
+    // straight up: no heading
+    CHECK(!hm::YawOf(hm::FromRotationVector(hm::Vec3{hm::DegToRad(90.0f), 0.0f, 0.0f})).has_value());
+    CHECK(!hm::YawOf(hm::Quat{0.0f, 0.0f, 0.0f, 0.0f}).has_value());
+}

@@ -63,6 +63,7 @@ static_assert(offsetof(PadData, reserved2) == 88);
 static_assert(sizeof(PadData) == 120);
 
 static_assert(hm::PadDataLike<PadData>, "PadData must satisfy the ApplyOverlay concept");
+static_assert(hm::PadMotionLike<PadData>, "PadData must expose the motion sensor fields");
 
 namespace padbit {
 inline constexpr std::uint32_t kL3 = 0x00000002;

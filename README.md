@@ -4,16 +4,17 @@ A GoldHEN plugin that hooks the game's pad reads and merges PlayStation Move inp
 game sees, and hands the game's VR tracker the right Move's pose in place of the DualShock's:
 
 - **Arm-swing running.** Swing the Moves like you are running and you walk forward. A slow swing is a slow walk, a
-  fast swing is a fast run. It drives the left stick's forward axis.
+  fast swing is a fast run. It drives the left stick.
 - **Tracked device.** The game asks the tracker about the DualShock and gets the right Move's pose (untested).
-- **Turning and menus.** Left Move buttons turn (right stick) and act as the D-pad.
+- **Head steering.** Swinging walks toward where the headset looks (untested).
+- **Weapons, menus, turning.** Left Move buttons are the D-pad (Square / Circle change weapons) and the turns.
 - **Buttons.** Move buttons become pad buttons, and the T button becomes an analog trigger.
 
 ## Status, plainly
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 187 tests pass with the SDK, 166 without (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 196 tests pass with the SDK, 175 without (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
@@ -31,8 +32,8 @@ envelope becomes the forward deflection:
 
 Both Moves count by default (mean of the hands that are connected): both arms swinging is full speed, one arm is
 about half, one connected Move uses that hand alone. If you hold the gun with one hand and only swing the other,
-set `swing_combine = max`. The overlay only raises the left stick's forward axis; sideways movement stays on the
-DualShock stick, and a harder real push forward always wins. A snapshot that stops changing for 250 ms counts as
+set `swing_combine = max`. With head steering the walk sets both left stick axes; with `walk_direction = game` it only
+raises the forward axis. A harder real push on the DualShock always wins. A snapshot that stops changing for 250 ms counts as
 "no controller", so a Move that drops out mid-swing does not keep you running.
 
 **Every number is an uncalibrated estimate** (a rough pendulum guess: about 2.5 rad/s for a lazy swing, about
@@ -95,9 +96,10 @@ such module shows up within `activate_fallback_s` (45) seconds of reading the IN
    off). `delay` starts a fixed time after load, `now` starts right after step 1;
 3. only then loads libScePad, installs the two pad hooks, waits `move_start_delay_ms` (3000) and starts the Move
    library (`sceMoveInit`, opens slots 0 and 1). The Move start is retried up to 3 times, 5 s apart;
-4. with `tracking = move`, waits for the game to load `libSceVrTracker` (up to 180 s, then tries anyway) and hooks it.
+4. with `tracking = move` or head steering, waits for the game to load `libSceVrTracker` (up to 180 s, then tries
+   anyway) and hooks it.
 
-Popups, numbered, in roughly the order they appear (12 to 14 run alongside 6 to 11). The last number you saw is how far it got:
+Popups, numbered, in roughly the order they appear (12 to 15 run alongside 6 to 11). The last number you saw is how far it got:
 
 | # | Popup | Means |
 |---|---|---|
@@ -115,6 +117,7 @@ Popups, numbered, in roughly the order they appear (12 to 14 run alongside 6 to 
 | 12 | `tracker hooked (N of 3)` | The VR tracker hooks are in. `the tracker hook could not be installed` means they are not. |
 | 13 | `Move registered with the tracker` | The tracker accepted the right Move. `the tracker refused the Move (0x...)` means it did not. |
 | 14 | `the game is now tracking the Move` | The game has been given the Move's pose at least once. |
+| 15 | `walking follows the headset` | A headset orientation was read from the tracker. |
 
 If 11 shows and the game still ignores the Move, the game is not looking at the data the hook edits. If
 `Move input seen but the system owns the pad` shows instead, the pad is flagged as intercepted by the system.
@@ -218,46 +221,55 @@ firmware, whether the tracker accepts a Move the game never set up, whether the 
 its pad handle, and which way the Move's pose points (`tracking_pitch_offset_deg` tilts it). If the game crashes or
 misbehaves, set `tracking = pad`.
 
-Player-model hand or weapon transforms inside the game are not written. Those need offsets from this exact game
-build, which I do not have.
+The same Move's accelerometer, gyroscope and fused orientation are written into the pad data's motion fields, in
+case a gesture reads those instead of the tracker.
+
+Head steering reads the head pose quaternion from the tracker results the game asks for, takes its heading, and
+rotates the walking stick by it. "Ahead" starts as the tracker's own forward and is reset by the right Move's Select.
+Unverified: the tracker's axis signs (`walk_direction = head_mirrored` flips left and right) and whether the game
+already steers by head (`walk_direction = game`).
+
+Player-model hand or weapon transforms inside the game are not written. The gun and fiber wire move because the game
+already drives them from its tracked controller. That controller is one device, so the left hand has no motion of its
+own. Independent hands would need offsets from this exact game build, which I do not have.
 
 ## Default layout
 
-Routine choices, not checked against the game's binding screen; edit the INI. Both Moves are needed: turning and the
-D-pad are on the left one.
+Based on public Hitman 3 control lists, not checked against this build's binding screen; edit the INI. Both Moves are
+needed.
 
 | Right Move (slot 0) | Does |
 | --- | --- |
-| Point it | the tracked device the game aims with |
-| T | R2 (analog, plus the digital bit at 0.8) |
+| Point and move it | the tracked device: hands, gun aim, fiber wire |
+| T | R2 (analog, plus the digital bit at 0.8): shoot, choke. In VR the first pull readies a weapon |
 | Move | L2 |
-| Cross, Circle, Square, Triangle | the same buttons (interact, confirm, back) |
+| Cross, Circle, Square, Triangle | the same buttons |
 | Start | Options |
-| Select | recenter (only matters with `aim = on`; not forwarded) |
+| Select | set walking "ahead" to where you look (not forwarded) |
 
 | Left Move (slot 1) | Does |
 | --- | --- |
-| Square / Circle | turn left / right (right stick, `turn_strength`) |
-| Triangle / Cross | D-pad up / down |
-| Select / Start | D-pad left / right |
+| Square / Circle | D-pad left / right: cycle inventory and weapons |
+| Triangle / Cross | D-pad up / down: holster / drop |
+| Select / Start | turn left / right (right stick, `turn_strength`) |
+| T | R1: pick up, stow at your chest, reload |
 | Move | L1 |
-| T | L2 |
 
-Swinging both Moves walks (slow swing = walk, fast swing = run, stop swinging = stop). Head tracking is the game's
-own PSVR tracking. The plugin only pushes the left stick forward, so which way that goes is the game's decision.
+Swinging both Moves walks (slow swing = walk, fast swing = run, stop swinging = stop) toward where the headset looks.
+Crouch (R3) is not on any Move button.
 
 If the hands come out the wrong way round, set `swap_moves = on`. The DualShock keeps working alongside: buttons are
-OR-ed, triggers take the larger value, and a stick axis only changes when the overlay's value is larger. While the
-system UI is showing, a Move sends no buttons and no motion. The PS Move has no PS button in the data libSceMove
-reports, so there is no `btn.ps`.
+OR-ed, triggers take the larger value, and a stick only changes when the overlay's value is larger. While the system
+UI is showing, a Move sends no buttons and no motion. The PS Move has no PS button in the data libSceMove reports, so
+there is no `btn.ps`.
 
 ## Host tests
 
     cmake -S . -B build -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK
     cmake --build build && ./build/hm_tests
 
-Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 166
-instead of 187.
+Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 175
+instead of 196.
 
 ## Pad layout provenance
 

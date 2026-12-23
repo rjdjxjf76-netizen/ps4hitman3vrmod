@@ -7,6 +7,7 @@
 // Raw sensor vectors are converted into this system by RemapPolar() / RemapAxial().
 
 #include <array>
+#include <optional>
 
 namespace hm {
 
@@ -46,6 +47,10 @@ constexpr float RadToDeg(float radians) { return radians * (180.0f / kPi); }
 
 // Maps any angle into [-pi, pi). Non-finite input gives 0.
 [[nodiscard]] float WrapPi(float radians);
+
+// Heading of an orientation: radians about +Y, 0 = facing -Z, positive = turned to the left. nullopt for a bad
+// quaternion or when it faces so nearly straight up or down that the heading means nothing.
+[[nodiscard]] std::optional<float> YawOf(Quat q);
 
 // Signed axis permutation: internal axis i = sign[i] * raw axis from[i].
 struct AxisMap {

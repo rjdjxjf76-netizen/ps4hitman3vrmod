@@ -220,8 +220,9 @@ bool ApplyProfileKey(ControllerProfile& p, std::string_view key, std::string_vie
         if (value == "none") p.trigger = TriggerTarget::None;
         else if (value == "l2") p.trigger = TriggerTarget::L2;
         else if (value == "r2") p.trigger = TriggerTarget::R2;
+        else if (value == "r1") p.trigger = TriggerTarget::R1;
         else {
-            warnings.Add(line, "'trigger' expects none, l2 or r2");
+            warnings.Add(line, "'trigger' expects none, l2, r2 or r1");
             return false;
         }
         return true;
@@ -474,6 +475,13 @@ ParseResult ParseConfig(std::string_view text) {
                 break;
             }
             case Section::Locomotion:
+                if (key == "walk_direction") {
+                    if (value == "head") cfg.walkDirection = WalkDirection::Head;
+                    else if (value == "head_mirrored") cfg.walkDirection = WalkDirection::HeadMirrored;
+                    else if (value == "game") cfg.walkDirection = WalkDirection::Game;
+                    else warnings.Add(lineNo, "'walk_direction' expects head, head_mirrored or game");
+                    break;
+                }
                 (void)ApplyLocomotionKey(cfg.swing, key, value, warnings, lineNo);
                 break;
             case Section::Primary:

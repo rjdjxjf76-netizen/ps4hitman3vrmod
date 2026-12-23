@@ -57,15 +57,16 @@ ControllerProfile DefaultPrimaryProfile() {
 
 ControllerProfile DefaultSecondaryProfile() {
     ControllerProfile p;
-    // The right hand already has the face buttons, so the left hand's are for turning and menus.
-    SetButton(p, MoveButton::Square, {ActionKind::TurnLeft, PadButton::Cross});
-    SetButton(p, MoveButton::Circle, {ActionKind::TurnRight, PadButton::Cross});
+    // The right hand already has the face buttons, so the left hand's are the D-pad (Square / Circle cycle the
+    // inventory, which is how weapons are changed) and the turns. The trigger is R1: pick up, stow, reload.
+    SetButton(p, MoveButton::Square, PadAction(PadButton::Left));
+    SetButton(p, MoveButton::Circle, PadAction(PadButton::Right));
     SetButton(p, MoveButton::Triangle, PadAction(PadButton::Up));
     SetButton(p, MoveButton::Cross, PadAction(PadButton::Down));
-    SetButton(p, MoveButton::Select, PadAction(PadButton::Left));
-    SetButton(p, MoveButton::Start, PadAction(PadButton::Right));
+    SetButton(p, MoveButton::Select, {ActionKind::TurnLeft, PadButton::Cross});
+    SetButton(p, MoveButton::Start, {ActionKind::TurnRight, PadButton::Cross});
     SetButton(p, MoveButton::Move, PadAction(PadButton::L1));
-    p.trigger = TriggerTarget::L2;
+    p.trigger = TriggerTarget::R1;
     p.aimEnabled = false;
     return p;
 }
@@ -111,7 +112,9 @@ PadOverlay BuildOverlay(const MoveSample& m, const ControllerProfile& p, Control
     if (p.trigger != TriggerTarget::None) {
         const float t = std::isfinite(m.trigger) ? std::clamp(m.trigger, 0.0f, 1.0f) : 0.0f;
         const bool digital = t >= p.triggerDigitalThreshold;
-        if (p.trigger == TriggerTarget::L2) {
+        if (p.trigger == TriggerTarget::R1) {
+            if (digital) o.pressMask |= PadButtonBit(PadButton::R1);
+        } else if (p.trigger == TriggerTarget::L2) {
             o.l2Active = true;
             o.l2 = t;
             if (digital) o.pressMask |= PadButtonBit(PadButton::L2);
@@ -139,6 +142,14 @@ PadOverlay BuildOverlay(const MoveSample& m, const ControllerProfile& p, Control
     }
 
     return o;
+}
+
+void SteerWalk(PadOverlay& o, float yaw) {
+    if (!o.walkActive || o.walkSteered || !std::isfinite(yaw)) return;
+    const float speed = o.walkForward;
+    o.walkSide = -std::sin(yaw) * speed;
+    o.walkForward = std::cos(yaw) * speed;
+    o.walkSteered = true;
 }
 
 PadOverlay Combine(const PadOverlay& a, const PadOverlay& b) {
@@ -174,7 +185,8 @@ bool HasInput(const PadOverlay& o) {
     if (o.l2Active && std::isfinite(o.l2) && o.l2 > kTriggerEpsilon) return true;
     if (o.r2Active && std::isfinite(o.r2) && o.r2 > kTriggerEpsilon) return true;
     if (o.stickActive && Length(o.stick) > kStickEpsilon) return true;
-    if (o.walkActive && std::isfinite(o.walkForward) && o.walkForward > 0.0f) return true;
+    if (o.walkActive && std::isfinite(o.walkForward) && o.walkForward != 0.0f) return true;
+    if (o.walkActive && o.walkSteered && std::isfinite(o.walkSide) && o.walkSide != 0.0f) return true;
     return false;
 }
 

@@ -42,7 +42,8 @@ struct Action {
     PadButton pad = PadButton::Cross;  // only meaningful when kind == Pad
 };
 
-enum class TriggerTarget : std::uint8_t { None, L2, R2 };
+// L2 / R2 are analog (plus the digital bit past the threshold). R1 is a plain button pressed past the threshold.
+enum class TriggerTarget : std::uint8_t { None, L2, R2, R1 };
 
 struct ControllerProfile {
     std::array<Action, kMoveButtonCount> buttons{};
@@ -80,7 +81,13 @@ struct PadOverlay {
     bool stickActive = false;
     Vec2 stick{};  // right stick, normalized, +x right, +y up
     bool walkActive = false;
-    float walkForward = 0.0f;  // left stick forward deflection, 0..1 (only the forward axis; strafing stays the pad's)
+    float walkForward = 0.0f;  // left stick forward deflection (0..1; -1..1 once steered)
+    bool walkSteered = false;  // true: (walkSide, walkForward) is a direction and both left stick axes are written
+    float walkSide = 0.0f;     // +right
+    bool motionValid = false;  // the three below replace the pad's motion sensor readings
+    Quat motionOrientation{};
+    Vec3 motionAccel{};  // G
+    Vec3 motionGyro{};   // rad/s
     bool recentered = false;
 };
 
@@ -98,6 +105,9 @@ struct ControllerRuntime {
 // true if applying the overlay would visibly change the pad: a button, a pulled trigger, a deflected aim stick or
 // forward walking. A controller that is connected but idle (triggers at 0, stick near 0) gives false.
 [[nodiscard]] bool HasInput(const PadOverlay& overlay);
+
+// Turns a straight-ahead walk into a walk toward `yaw` radians (positive = left of the body's forward).
+void SteerWalk(PadOverlay& overlay, float yaw);
 
 // Buttons OR together, triggers take the larger value, the stick with the larger magnitude wins, the larger
 // forward walk value wins.

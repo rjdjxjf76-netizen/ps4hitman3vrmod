@@ -24,6 +24,15 @@ struct MockPad {
 };
 
 static_assert(PadDataLike<MockPad>);
+static_assert(!PadMotionLike<MockPad>);
+
+struct MockMotionPad : MockPad {
+    float orientation[4] = {9, 9, 9, 9};
+    float acceleration[3] = {9, 9, 9};
+    float angularVelocity[3] = {9, 9, 9};
+};
+
+static_assert(PadMotionLike<MockMotionPad>);
 
 // Arbitrary test bits, deliberately not DualShock values.
 PadBitTable TestTable() {
@@ -192,4 +201,44 @@ TEST(apply_zero_walk_and_inactive_walk_change_nothing) {
     inactive.walkForward = 1.0f;
     (void)ApplyOverlay(pad, inactive, TestTable(), StickPolicy{});
     CHECK(pad.leftStick.y == 100);
+}
+
+TEST(apply_steered_walk_writes_both_left_stick_axes) {
+    MockPad pad;
+    PadOverlay o;
+    o.walkActive = true;
+    o.walkSteered = true;
+    o.walkSide = -1.0f;
+    o.walkForward = 0.0f;
+    const ApplyReport r = ApplyOverlay(pad, o, TestTable(), StickPolicy{});
+    CHECK(r.walkWritten);
+    CHECK(pad.leftStick.x == 0);
+    CHECK(pad.leftStick.y == StickToByte(0.0f));
+}
+
+TEST(apply_steered_walk_never_overrides_a_harder_real_push) {
+    MockPad pad;
+    pad.leftStick.x = 255;
+    PadOverlay o;
+    o.walkActive = true;
+    o.walkSteered = true;
+    o.walkForward = 0.4f;
+    CHECK(!ApplyOverlay(pad, o, TestTable(), StickPolicy{}).walkWritten);
+    CHECK(pad.leftStick.x == 255 && pad.leftStick.y == 128);
+}
+
+TEST(apply_motion_replaces_the_pad_sensors_only_when_valid) {
+    MockMotionPad pad;
+    PadOverlay o;
+    ApplyOverlay(pad, o, TestTable(), StickPolicy{});
+    CHECK(pad.orientation[0] == 9 && pad.acceleration[1] == 9 && pad.angularVelocity[2] == 9);
+
+    o.motionValid = true;
+    o.motionOrientation = Quat{0.0f, 0.0f, 0.0f, 1.0f};
+    o.motionAccel = Vec3{0.0f, 1.0f, 0.0f};
+    o.motionGyro = Vec3{0.1f, 0.2f, 0.3f};
+    ApplyOverlay(pad, o, TestTable(), StickPolicy{});
+    CHECK(pad.orientation[0] == 0.0f && pad.orientation[3] == 1.0f);
+    CHECK(pad.acceleration[1] == 1.0f);
+    CHECK(pad.angularVelocity[2] == 0.3f);
 }

@@ -28,6 +28,7 @@
 #include "pad_abi.hpp"
 #include "pad_apply.hpp"
 #include "platform_io.hpp"
+#include "tracker_hooks.hpp"
 
 // Resolved through the -lScePad import library at plugin load, same as gamepad_helper.
 extern "C" {
@@ -110,12 +111,22 @@ void Inject(std::int32_t handle, PadData* entries, std::int32_t count) {
 
     if (!g_loggedFirstOverlay.exchange(true)) hm::Logf("first overlay applied (handle %d)", static_cast<int>(handle));
 
-    const bool hasInput = hm::HasInput(*overlay);
+    hm::PadOverlay steered = *overlay;
+    const std::uint64_t now = NowMicroseconds();
+    if (steered.recentered) RecenterHeading(now);
+    if (!FollowingMove(now)) steered.motionValid = false;  // the DualShock is still the tracked device
+    const hm::WalkDirection direction = runtime->config().walkDirection;
+    float yaw = 0.0f;
+    if (direction != hm::WalkDirection::Game && RelativeHeadYaw(now, yaw)) {
+        hm::SteerWalk(steered, direction == hm::WalkDirection::HeadMirrored ? -yaw : yaw);
+    }
+
+    const bool hasInput = hm::HasInput(steered);
     bool applied = false;
     for (std::int32_t i = 0; i < count; ++i) {
         if ((entries[i].buttons & padbit::kIntercepted) != 0) continue;  // the system owns the pad right now
         applied = true;
-        const hm::ApplyReport report = hm::ApplyOverlay(entries[i], *overlay, kBits, kPolicy);
+        const hm::ApplyReport report = hm::ApplyOverlay(entries[i], steered, kBits, kPolicy);
         if (report.unsetButtons != 0 && !g_loggedUnset.exchange(true)) {
             hm::Logf("pad bit table has unset buttons, mask 0x%x", static_cast<unsigned>(report.unsetButtons));
         }

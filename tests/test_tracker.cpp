@@ -104,3 +104,20 @@ TEST(tracker_tells_a_headset_result_from_a_controller_result) {
     PutF(eye, kResultPose + kPoseSize + 16, 1.0f);  // left eye orientation
     CHECK(LooksLikeHeadset(eye.data()));
 }
+
+TEST(tracker_head_yaw_comes_from_the_head_then_the_eye) {
+    Result r{};
+    float yaw = 5.0f;
+    CHECK(!ReadHeadYaw(r.data(), yaw));
+    CHECK(yaw == 5.0f);
+
+    // left eye pose turned 90 degrees left (rotation about +Y)
+    PutF(r, kResultPose + kPoseSize + 20, 0.70710678f);
+    PutF(r, kResultPose + kPoseSize + 28, 0.70710678f);
+    CHECK(ReadHeadYaw(r.data(), yaw));
+    CHECK_NEAR(yaw, kPi / 2.0f, 1e-4);
+
+    PutF(r, kResultPose + 3 * kPoseSize + 28, 1.0f);  // head pose wins
+    CHECK(ReadHeadYaw(r.data(), yaw));
+    CHECK_NEAR(yaw, 0.0, 1e-4);
+}

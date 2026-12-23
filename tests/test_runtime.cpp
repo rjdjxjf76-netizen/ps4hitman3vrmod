@@ -364,7 +364,8 @@ TEST(runtime_swap_moves_exchanges_which_controller_aims_and_fires) {
     plain.fake->samples[1] = second;
     CHECK(plain.runtime->Start());
     const auto a = plain.runtime->OverlayFor(5, true, 10000);
-    CHECK(a.has_value() && a->l2Active && !a->r2Active);  // the second Move's T is L2
+    CHECK(a.has_value() && !a->r2Active);  // the second Move's T is R1, not fire
+    CHECK(a->pressMask == PadButtonBit(PadButton::R1));
 
     Config cfg;
     cfg.swapMoves = true;
@@ -372,7 +373,7 @@ TEST(runtime_swap_moves_exchanges_which_controller_aims_and_fires) {
     swapped.fake->samples[1] = second;
     CHECK(swapped.runtime->Start());
     const auto b = swapped.runtime->OverlayFor(5, true, 10000);
-    CHECK(b.has_value() && b->r2Active && !b->l2Active);  // now it is the primary one: T is R2 (fire)
+    CHECK(b.has_value() && b->r2Active && b->r2 == 1.0f);  // now it is the primary one: T is R2 (fire)
 }
 
 TEST(runtime_stop_is_idempotent_and_passes_through_afterwards) {
@@ -404,4 +405,20 @@ TEST(runtime_a_failed_start_can_be_retried) {
     CHECK(rig.runtime->Start());
     CHECK(rig.runtime->active());
     CHECK(rig.runtime->OverlayFor(1, true, 1000).has_value());
+}
+
+TEST(runtime_hands_the_primary_move_motion_to_the_pad_only_while_tracking) {
+    for (const bool track : {true, false}) {
+        Config cfg;
+        cfg.trackWithMove = track;
+        Rig rig = MakeRig(cfg);
+        MoveSample& s = rig.fake->samples[0];
+        s.connected = true;
+        s.imuValid = true;
+        s.accel = Vec3{0.0f, 1.0f, 0.0f};
+        CHECK(rig.runtime->Start());
+        const auto o = rig.runtime->OverlayFor(1, true, 10000);
+        CHECK(o.has_value() && o->motionValid == track);
+        if (track) CHECK_NEAR(o->motionAccel.y, 1.0, 1e-6);
+    }
 }

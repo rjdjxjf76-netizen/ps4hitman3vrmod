@@ -28,6 +28,21 @@ bool LooksLikeHeadset(const std::uint8_t* result) {
     return false;
 }
 
+bool ReadHeadYaw(const std::uint8_t* result, float& yaw) {
+    for (const std::size_t pose : {3u, 1u}) {  // head, else the left eye
+        Quat q;
+        std::memcpy(&q.x, result + kResultPose + pose * kPoseSize + 16, sizeof(float));
+        std::memcpy(&q.y, result + kResultPose + pose * kPoseSize + 20, sizeof(float));
+        std::memcpy(&q.z, result + kResultPose + pose * kPoseSize + 24, sizeof(float));
+        std::memcpy(&q.w, result + kResultPose + pose * kPoseSize + 28, sizeof(float));
+        if (const auto heading = YawOf(q)) {
+            yaw = *heading;
+            return true;
+        }
+    }
+    return false;
+}
+
 PoseCheck SubstitutePose(const std::uint8_t* moveResult, std::int32_t moveHandle, std::uint8_t* gameResult,
                          float pitchOffsetDeg) {
     constexpr float kMaxMetres = 20.0f;  // far beyond what a PS Camera can see

@@ -13,7 +13,9 @@
 #include "code_hook.hpp"
 #include "log.hpp"
 #include "notify.hpp"
+#include "math3d.hpp"
 #include "pad_hooks.hpp"
+#include "platform_io.hpp"
 #include "tracker.hpp"
 
 namespace hm::orbis {
@@ -50,6 +52,13 @@ std::atomic<bool> g_loggedCpu{false};
 std::atomic<bool> g_saidFollowing{false};
 std::atomic<bool> g_saidUnseen{false};
 std::atomic<std::uint32_t> g_unseenCalls{0};
+
+constexpr std::uint64_t kHeadStaleUs = 500000;
+std::atomic<float> g_headYaw{0.0f};
+std::atomic<float> g_headReference{0.0f};  // the tracker's own forward until the player recenters
+std::atomic<std::uint64_t> g_headYawUs{0};  // 0 = never seen
+std::atomic<bool> g_saidHead{false};
+std::atomic<std::uint64_t> g_followingUs{0};  // last time the game was given the Move's pose
 
 std::int32_t CallGetResult(const void* param, void* result) {
     const std::uint64_t target = g_getResult.forwardTarget.load(std::memory_order_acquire);
@@ -105,6 +114,25 @@ void NoteMoveState(std::int32_t state) {
              static_cast<int>(state), static_cast<unsigned>(state));
 }
 
+// A result the game asked for about something other than the pad: keep the heading if it is the headset's.
+void NoteHead(std::int32_t handle, const std::uint8_t* result) {
+    const std::int32_t known = g_headsetHandle.load();
+    if ((known >= 0 && handle != known) || handle == g_registered.load()) return;
+    float yaw = 0.0f;
+    if (hm::vrt::ReadHeadYaw(result, yaw)) {
+        if (known < 0) {
+            g_headsetHandle.store(handle);
+            hm::Logf("tracker: handle %d is the headset, heading %.0f degrees", static_cast<int>(handle),
+                     static_cast<double>(hm::RadToDeg(yaw)));
+        }
+        g_headYaw.store(yaw, std::memory_order_relaxed);
+    } else if (known < 0 || g_headYawUs.load() == 0) {
+        return;  // looking straight up or down keeps the last heading, but there has to be one
+    }
+    g_headYawUs.store(NowMicroseconds(), std::memory_order_release);
+    if (!g_saidHead.exchange(true)) Notify("hitman3_move [15]: walking follows the headset");
+}
+
 std::int32_t GetResultHook(const void* param, void* result) {
     const std::int32_t ret = CallGetResult(param, result);
     if (!g_active.load(std::memory_order_acquire) || param == nullptr || result == nullptr) return ret;
@@ -121,7 +149,12 @@ std::int32_t GetResultHook(const void* param, void* result) {
         }
         return ret;
     }
-    if (ret != 0 || pad < 0 || handle != pad || handle == g_headsetHandle.load()) return ret;
+    if (ret != 0 || pad < 0) return ret;
+    if (handle != pad) {
+        if (g_options.observeHead) NoteHead(handle, static_cast<const std::uint8_t*>(result));
+        return ret;
+    }
+    if (!g_options.substitutePose || handle == g_headsetHandle.load()) return ret;
 
     const std::int32_t move = g_options.source->DeviceHandle(g_options.moveSlot);
     if (move < 0 || !EnsureRegistered(move)) return ret;
@@ -157,6 +190,7 @@ std::int32_t GetResultHook(const void* param, void* result) {
                                                              g_options.pitchOffsetDeg);
     NoteMoveState(static_cast<std::int32_t>(check));
     if (check == hm::vrt::PoseCheck::Ok) {
+        g_followingUs.store(NowMicroseconds(), std::memory_order_release);
         if (!g_saidFollowing.exchange(true)) Notify("hitman3_move [14]: the game is now tracking the Move");
     } else if (check == hm::vrt::PoseCheck::NotTracking && g_unseenCalls.fetch_add(1) == 600 &&
                !g_saidFollowing.load() && !g_saidUnseen.exchange(true)) {
@@ -233,7 +267,7 @@ int InstallTrackerHooks(const TrackerOptions& options) {
 
     const std::uint64_t getResult = Resolve(module, "sceVrTrackerGetResult");
     const std::uint64_t registerDevice = Resolve(module, "sceVrTrackerRegisterDevice");
-    if (getResult == 0 || registerDevice == 0) return 0;
+    if (getResult == 0 || (options.substitutePose && registerDevice == 0)) return 0;
     g_register.store(reinterpret_cast<RegisterFn>(registerDevice), std::memory_order_release);
 
     g_active.store(true, std::memory_order_release);
@@ -242,6 +276,7 @@ int InstallTrackerHooks(const TrackerOptions& options) {
         return 0;
     }
     int installed = 1;
+    if (!options.substitutePose) return installed;
     const std::uint64_t updateSensor = Resolve(module, "sceVrTrackerUpdateMotionSensorData");
     if (updateSensor != 0 && InstallCodeHook(g_updateSensor, updateSensor, reinterpret_cast<void*>(&UpdateSensorHook))) {
         ++installed;
@@ -254,5 +289,23 @@ int InstallTrackerHooks(const TrackerOptions& options) {
 }
 
 void DeactivateTrackerHooks() { g_active.store(false, std::memory_order_release); }
+
+bool FollowingMove(std::uint64_t nowUs) {
+    const std::uint64_t seen = g_followingUs.load(std::memory_order_acquire);
+    return seen != 0 && (nowUs <= seen || nowUs - seen <= kHeadStaleUs);
+}
+
+bool RelativeHeadYaw(std::uint64_t nowUs, float& yaw) {
+    const std::uint64_t seen = g_headYawUs.load(std::memory_order_acquire);
+    if (seen == 0 || (nowUs > seen && nowUs - seen > kHeadStaleUs)) return false;
+    yaw = hm::WrapPi(g_headYaw.load(std::memory_order_relaxed) - g_headReference.load(std::memory_order_relaxed));
+    return true;
+}
+
+void RecenterHeading(std::uint64_t nowUs) {
+    float relative = 0.0f;
+    if (!RelativeHeadYaw(nowUs, relative)) return;
+    g_headReference.store(g_headYaw.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
 
 }  // namespace hm::orbis

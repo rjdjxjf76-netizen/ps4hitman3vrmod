@@ -221,12 +221,12 @@ bool WaitForActivation(const hm::Config& config) {
     }
 }
 
-// Points the game's controller tracking at the primary Move, once the game has loaded the tracker library.
+// Once the game has loaded the tracker library: points the game's controller tracking at the primary Move, and
+// listens to the headset for the walking direction.
 void StartTracking(const hm::Config& config) {
-    if (!config.trackWithMove) {
-        hm::Logf("tracking = pad: the DualShock stays the tracked device");
-        return;
-    }
+    const bool observeHead = config.walkDirection != hm::WalkDirection::Game;
+    if (!config.trackWithMove) hm::Logf("tracking = pad: the DualShock stays the tracked device");
+    if (!config.trackWithMove && !observeHead) return;
     hm::Logf("tracker: waiting for the game to load libSceVrTracker");
     for (int second = 0; second < kTrackerWaitSeconds; ++second) {
         if (HmSysmoduleIsLoaded(kSysmoduleVrTracker) == 0) break;
@@ -236,12 +236,15 @@ void StartTracking(const hm::Config& config) {
     options.source = hm::orbis::GetMoveSource();
     options.moveSlot = config.swapMoves ? 1 : 0;
     options.pitchOffsetDeg = config.trackingPitchOffsetDeg;
+    options.substitutePose = config.trackWithMove;
+    options.observeHead = observeHead;
     const int hooks = hm::orbis::InstallTrackerHooks(options);
     char text[128];
     if (hooks == 0) {
-        std::snprintf(text, sizeof(text), "hitman3_move: could not hook the tracker, the DualShock stays tracked");
+        std::snprintf(text, sizeof(text), "hitman3_move: could not hook the tracker (see the log)");
     } else {
-        std::snprintf(text, sizeof(text), "hitman3_move [12]: tracker hooked (%d of 3)", hooks);
+        std::snprintf(text, sizeof(text), "hitman3_move [12]: tracker hooked (%d of %d)", hooks,
+                      config.trackWithMove ? 3 : 1);
     }
     hm::Logf("%s", text);
     hm::orbis::Notify(text);

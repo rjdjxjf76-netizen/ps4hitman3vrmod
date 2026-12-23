@@ -124,8 +124,7 @@ TEST(map_secondary_profile_has_no_aim_by_default) {
     const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(MoveButton::Move), 1.0f), p, rt, 0.016f);
     CHECK(!o.stickActive);
     CHECK(Pressed(o, PadButton::L1));
-    CHECK(Pressed(o, PadButton::L2));
-    CHECK(o.l2Active);
+    CHECK(Pressed(o, PadButton::R1));
 }
 
 TEST(map_combine_merges_both_controllers) {
@@ -270,25 +269,67 @@ TEST(map_has_input_follows_a_real_cross_press_through_build_overlay) {
 TEST(map_left_hand_turns_and_navigates_menus_by_default) {
     const ControllerProfile p = DefaultSecondaryProfile();
     ControllerRuntime rt;
-    const PadOverlay left = BuildOverlay(Sample(MoveButtonBit(MoveButton::Square), 0.0f), p, rt, 0.016f);
+    const PadOverlay left = BuildOverlay(Sample(MoveButtonBit(MoveButton::Select), 0.0f), p, rt, 0.016f);
     CHECK(left.stickActive && left.stick.x == -1.0f && left.stick.y == 0.0f);
     CHECK(left.pressMask == 0);  // turning presses no button
-    const PadOverlay right = BuildOverlay(Sample(MoveButtonBit(MoveButton::Circle), 0.0f), p, rt, 0.016f);
+    const PadOverlay right = BuildOverlay(Sample(MoveButtonBit(MoveButton::Start), 0.0f), p, rt, 0.016f);
     CHECK(right.stick.x == 1.0f);
     const PadOverlay both = BuildOverlay(
-        Sample(static_cast<std::uint16_t>(MoveButtonBit(MoveButton::Square) | MoveButtonBit(MoveButton::Circle)), 0.0f),
+        Sample(static_cast<std::uint16_t>(MoveButtonBit(MoveButton::Select) | MoveButtonBit(MoveButton::Start)), 0.0f),
         p, rt, 0.016f);
     CHECK(both.stick.x == 0.0f);
 
     const struct {
         MoveButton from;
         PadButton to;
-    } dpad[] = {{MoveButton::Triangle, PadButton::Up}, {MoveButton::Cross, PadButton::Down},
-                {MoveButton::Select, PadButton::Left}, {MoveButton::Start, PadButton::Right}};
+    } dpad[] = {{MoveButton::Square, PadButton::Left}, {MoveButton::Circle, PadButton::Right},
+                {MoveButton::Triangle, PadButton::Up}, {MoveButton::Cross, PadButton::Down}};
     for (const auto& d : dpad) {
         const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(d.from), 0.0f), p, rt, 0.016f);
         CHECK(o.pressMask == PadButtonBit(d.to));
     }
+}
+
+TEST(map_left_trigger_is_r1_past_the_threshold_only) {
+    const ControllerProfile p = DefaultSecondaryProfile();
+    ControllerRuntime rt;
+    CHECK(BuildOverlay(Sample(0, 0.5f), p, rt, 0.016f).pressMask == 0);
+    const PadOverlay full = BuildOverlay(Sample(0, 1.0f), p, rt, 0.016f);
+    CHECK(full.pressMask == PadButtonBit(PadButton::R1));
+    CHECK(!full.l2Active && !full.r2Active);
+}
+
+TEST(map_steer_walk_follows_the_heading) {
+    PadOverlay ahead;
+    ahead.walkActive = true;
+    ahead.walkForward = 0.8f;
+    SteerWalk(ahead, 0.0f);
+    CHECK(ahead.walkSteered);
+    CHECK_NEAR(ahead.walkForward, 0.8, 1e-6);
+    CHECK_NEAR(ahead.walkSide, 0.0, 1e-6);
+
+    PadOverlay left;
+    left.walkActive = true;
+    left.walkForward = 0.8f;
+    SteerWalk(left, DegToRad(90.0f));  // looking left walks left (negative stick x)
+    CHECK_NEAR(left.walkSide, -0.8, 1e-5);
+    CHECK_NEAR(left.walkForward, 0.0, 1e-5);
+    CHECK(HasInput(left));
+
+    PadOverlay back;
+    back.walkActive = true;
+    back.walkForward = 0.5f;
+    SteerWalk(back, DegToRad(180.0f));
+    CHECK_NEAR(back.walkForward, -0.5, 1e-5);
+    CHECK(HasInput(back));
+
+    SteerWalk(back, DegToRad(90.0f));  // steering twice does nothing
+    CHECK_NEAR(back.walkForward, -0.5, 1e-5);
+
+    PadOverlay still;
+    still.walkActive = true;
+    SteerWalk(still, 1.0f);
+    CHECK(!HasInput(still));
 }
 
 TEST(map_right_hand_no_longer_steers_the_stick_by_pointing) {
@@ -303,6 +344,6 @@ TEST(map_turn_strength_scales_the_stick) {
     ControllerProfile p = DefaultSecondaryProfile();
     p.turnStrength = 0.5f;
     ControllerRuntime rt;
-    const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(MoveButton::Circle), 0.0f), p, rt, 0.016f);
+    const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(MoveButton::Start), 0.0f), p, rt, 0.016f);
     CHECK(o.stick.x == 0.5f);
 }

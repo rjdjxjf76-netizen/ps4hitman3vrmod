@@ -46,6 +46,9 @@ enum class PoseCheck {
 // case the headset's handle number equals the pad's: the head must never be replaced by a hand.
 [[nodiscard]] bool LooksLikeHeadset(const std::uint8_t* result);
 
+// Heading of the head from a headset result (see YawOf). false if it carries no usable head or eye orientation.
+[[nodiscard]] bool ReadHeadYaw(const std::uint8_t* result, float& yaw);
+
 // Checks `moveResult` (kResultSize bytes, as returned for the Move) and, only if it passes, copies its tracking
 // status, qualities, motion and pose into `gameResult`. Handle, timestamps, LED colour and camera data stay the
 // DualShock's, so the game still sees the device it asked about.

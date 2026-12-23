@@ -116,4 +116,12 @@ Quat Normalized(Quat q) {
     return {q.x * inv, q.y * inv, q.z * inv, q.w * inv};
 }
 
+std::optional<float> YawOf(Quat q) {
+    if (!IsUnitQuat(q, 0.1f)) return std::nullopt;
+    const Vec3 forward = Rotate(q, Vec3{0.0f, 0.0f, -1.0f});
+    constexpr float kMinHorizontal = 0.3f;  // about 72 degrees up or down
+    if (!(std::sqrt(forward.x * forward.x + forward.z * forward.z) >= kMinHorizontal)) return std::nullopt;
+    return std::atan2(-forward.x, -forward.z);
+}
+
 }  // namespace hm

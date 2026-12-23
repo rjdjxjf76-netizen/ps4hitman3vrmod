@@ -13,6 +13,10 @@
 
 namespace hm {
 
+// Where arm-swing walking goes: where the headset looks, the same with left and right swapped (in case the
+// tracker's axes turn out mirrored), or wherever the game itself takes "stick forward".
+enum class WalkDirection : std::uint8_t { Head, HeadMirrored, Game };
+
 struct Config {
     bool enabled = true;
     bool injectAllHandles = false;  // false: inject only into the first pad handle that reads as connected
@@ -25,6 +29,7 @@ struct Config {
     bool swapMoves = false;         // true: the second Move the system lists is the primary (aim + fire) one
     bool trackWithMove = true;      // give the game the primary Move's tracked pose in place of the DualShock's
     float trackingPitchOffsetDeg = 0.0f;  // tilts that pose up (+) or down (-); untuned
+    WalkDirection walkDirection = WalkDirection::Head;
     bool sensorLog = false;         // log the raw Move sensor values about once per second (for checking axes)
     FusionSettings fusion{};
     SwingSettings swing{};

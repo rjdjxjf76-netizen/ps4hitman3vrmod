@@ -107,6 +107,17 @@ std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padCo
         combined = Combine(combined, BuildOverlay(s, config_.profiles[i], rt, dt));
     }
 
+    // The tracked controller is the primary Move, so its motion sensors stand in for the pad's too.
+    const MoveSample& primary = samples[0];
+    if (config_.trackWithMove && primary.connected && primary.orientationValid) {
+        combined.motionValid = true;
+        combined.motionOrientation = primary.orientation;
+        const Vec3 accel = RemapPolar(primary.accel, config_.orientationAxes);
+        const float sign = config_.fusion.accelSign;  // at rest the pad reads +1 G upwards
+        combined.motionAccel = Vec3{accel.x * sign, accel.y * sign, accel.z * sign};
+        combined.motionGyro = RemapAxial(primary.gyro, config_.orientationAxes);
+    }
+
     if (config_.swing.enabled && (swingPresent[0] || swingPresent[1])) {
         const float level = CombineSwingEnvelopes(swingEnvelope, swingPresent, config_.swing.combine);
         combined.walkActive = true;

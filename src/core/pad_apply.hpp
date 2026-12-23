@@ -36,6 +36,7 @@ struct ApplyReport {
 template <class P>
 concept PadDataLike = requires(P p, std::uint32_t mask, std::uint8_t byte) {
     p.buttons |= mask;
+    p.leftStick.x = byte;
     p.leftStick.y = byte;
     p.rightStick.x = byte;
     p.rightStick.y = byte;
@@ -43,9 +44,18 @@ concept PadDataLike = requires(P p, std::uint32_t mask, std::uint8_t byte) {
     p.analogButtons.r2 = byte;
 };
 
+// Pad data that also carries the controller's motion sensors.
+template <class P>
+concept PadMotionLike = requires(P p, float f) {
+    p.orientation[0] = f;
+    p.acceleration[0] = f;
+    p.angularVelocity[0] = f;
+};
+
 // Merges the overlay into real pad data: buttons OR in, analog triggers take the larger value, the right stick is
 // replaced only when the overlay's deflection is larger than the real stick's, and the left stick's forward axis
-// is raised to the overlay's walk value when that is larger (its sideways axis is never touched).
+// is raised to the overlay's walk value when that is larger (its sideways axis is never touched). A steered walk
+// replaces both left stick axes when it is larger than the real stick. Motion sensor readings are replaced outright.
 template <PadDataLike P>
 ApplyReport ApplyOverlay(P& data, const PadOverlay& overlay, const PadBitTable& table, const StickPolicy& policy) {
     ApplyReport report;
@@ -76,7 +86,28 @@ ApplyReport ApplyOverlay(P& data, const PadOverlay& overlay, const PadBitTable& 
         }
     }
 
-    if (overlay.walkActive) {
+    if constexpr (PadMotionLike<P>) {
+        if (overlay.motionValid) {
+            const float q[4] = {overlay.motionOrientation.x, overlay.motionOrientation.y, overlay.motionOrientation.z,
+                                overlay.motionOrientation.w};
+            const float a[3] = {overlay.motionAccel.x, overlay.motionAccel.y, overlay.motionAccel.z};
+            const float g[3] = {overlay.motionGyro.x, overlay.motionGyro.y, overlay.motionGyro.z};
+            for (int i = 0; i < 4; ++i) data.orientation[i] = q[i];
+            for (int i = 0; i < 3; ++i) data.acceleration[i] = a[i];
+            for (int i = 0; i < 3; ++i) data.angularVelocity[i] = g[i];
+        }
+    }
+
+    if (overlay.walkActive && overlay.walkSteered) {
+        Vec2 real{ByteToStick(data.leftStick.x), ByteToStick(data.leftStick.y)};
+        if (policy.invertY) real.y = -real.y;
+        const Vec2 walk{overlay.walkSide, overlay.walkForward};
+        if (Length(walk) > 0.0f && Length(walk) > Length(real)) {
+            data.leftStick.x = StickToByte(walk.x);
+            data.leftStick.y = StickToByte(policy.invertY ? -walk.y : walk.y);
+            report.walkWritten = true;
+        }
+    } else if (overlay.walkActive) {
         float realForward = ByteToStick(data.leftStick.y);
         if (policy.invertY) realForward = -realForward;  // +up
         if (overlay.walkForward > 0.0f && overlay.walkForward > realForward) {

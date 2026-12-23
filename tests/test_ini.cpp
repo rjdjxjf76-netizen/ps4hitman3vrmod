@@ -402,3 +402,13 @@ TEST(ini_swap_moves) {
     CHECK(r.warningCount == 0);
     CHECK(r.config.swapMoves);
 }
+
+TEST(ini_walk_direction_and_r1_trigger) {
+    CHECK(ParseConfig("").config.walkDirection == WalkDirection::Head);
+    CHECK(ParseConfig("[locomotion]\nwalk_direction = game\n").config.walkDirection == WalkDirection::Game);
+    CHECK(ParseConfig("[locomotion]\nwalk_direction = head_mirrored\n").config.walkDirection ==
+          WalkDirection::HeadMirrored);
+    const ParseResult bad = ParseConfig("[locomotion]\nwalk_direction = hand\n");
+    CHECK(bad.warningCount == 1 && bad.config.walkDirection == WalkDirection::Head);
+    CHECK(ParseConfig("[primary]\ntrigger = r1\n").config.profiles[0].trigger == TriggerTarget::R1);
+}
