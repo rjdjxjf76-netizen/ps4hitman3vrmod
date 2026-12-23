@@ -19,7 +19,8 @@ add_library(hm_core STATIC
     src/core/move_pad_map.cpp
     src/core/pad_apply.cpp
     src/core/runtime.cpp
-    src/core/swing.cpp)
+    src/core/swing.cpp
+    src/core/tracker.cpp)
 target_include_directories(hm_core PUBLIC src/core)
 
 add_executable(hm_tests
@@ -33,7 +34,8 @@ add_executable(hm_tests
     tests/test_move_abi.cpp
     tests/test_pad_apply.cpp
     tests/test_runtime.cpp
-    tests/test_swing.cpp)
+    tests/test_swing.cpp
+    tests/test_tracker.cpp)
 target_link_libraries(hm_tests PRIVATE hm_core)
 target_include_directories(hm_tests PRIVATE tests src/orbis)
 

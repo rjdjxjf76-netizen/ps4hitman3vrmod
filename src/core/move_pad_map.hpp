@@ -34,7 +34,8 @@ inline constexpr std::uint16_t kAllMoveButtons = static_cast<std::uint16_t>((1u 
 [[nodiscard]] std::optional<MoveButton> ParseMoveButton(std::string_view lowerCase);
 [[nodiscard]] std::optional<PadButton> ParsePadButton(std::string_view lowerCase);
 
-enum class ActionKind : std::uint8_t { None, Pad, Recenter };
+// TurnLeft / TurnRight push the right stick fully to that side (the Move has no stick of its own).
+enum class ActionKind : std::uint8_t { None, Pad, Recenter, TurnLeft, TurnRight };
 
 struct Action {
     ActionKind kind = ActionKind::None;
@@ -49,6 +50,7 @@ struct ControllerProfile {
     float triggerDigitalThreshold = 0.8f;  // UNCALIBRATED: analog level at which the digital L2/R2 bit is also set
     bool aimEnabled = false;
     AimSettings aim{};
+    float turnStrength = 1.0f;  // right-stick deflection sent by the turn buttons, 0..1
 };
 
 // Defaults are routine choices, not checked against the game's own binding screen.

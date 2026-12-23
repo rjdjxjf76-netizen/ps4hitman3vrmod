@@ -16,4 +16,7 @@ namespace hm::orbis {
 // pad data. Call from plugin_unload.
 void DeactivatePadHooks();
 
+// The pad handle the game last read as connected, or -1. The VR tracker knows the DualShock by this handle.
+[[nodiscard]] std::int32_t CurrentPadHandle();
+
 }  // namespace hm::orbis

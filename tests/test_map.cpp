@@ -75,6 +75,7 @@ TEST(map_recenter_fires_once_per_press_and_is_not_forwarded) {
 
 TEST(map_recenter_makes_current_pose_neutral) {
     ControllerProfile p = DefaultPrimaryProfile();
+    p.aimEnabled = true;  // stick aim is opt-in
     p.aim = Plain();
     ControllerRuntime rt;
     (void)BuildOverlay(Sample(0, 0.0f, YawPitch(0.0f, 0.0f)), p, rt, 0.016f);
@@ -200,8 +201,8 @@ TEST(map_build_overlay_never_produces_a_walk_value) {
     CHECK(!o.walkActive);
 }
 
-TEST(map_secondary_profile_forwards_the_face_buttons_too) {
-    const ControllerProfile p = DefaultSecondaryProfile();
+TEST(map_right_hand_keeps_all_four_face_buttons) {
+    const ControllerProfile p = DefaultPrimaryProfile();
     ControllerRuntime rt;
     const std::uint16_t all = MoveButtonBit(MoveButton::Cross) | MoveButtonBit(MoveButton::Circle) |
                               MoveButtonBit(MoveButton::Square) | MoveButtonBit(MoveButton::Triangle);
@@ -210,7 +211,6 @@ TEST(map_secondary_profile_forwards_the_face_buttons_too) {
     CHECK(Pressed(o, PadButton::Circle));
     CHECK(Pressed(o, PadButton::Square));
     CHECK(Pressed(o, PadButton::Triangle));
-    CHECK(!o.stickActive);  // still no aim from the second Move
 }
 
 TEST(map_has_input_ignores_an_idle_connected_controller) {
@@ -265,4 +265,44 @@ TEST(map_has_input_follows_a_real_cross_press_through_build_overlay) {
     const PadOverlay pressed = BuildOverlay(Sample(MoveButtonBit(MoveButton::Cross), 0.0f), p, rt, 0.016f);
     CHECK(HasInput(pressed));
     CHECK(Pressed(pressed, PadButton::Cross));
+}
+
+TEST(map_left_hand_turns_and_navigates_menus_by_default) {
+    const ControllerProfile p = DefaultSecondaryProfile();
+    ControllerRuntime rt;
+    const PadOverlay left = BuildOverlay(Sample(MoveButtonBit(MoveButton::Square), 0.0f), p, rt, 0.016f);
+    CHECK(left.stickActive && left.stick.x == -1.0f && left.stick.y == 0.0f);
+    CHECK(left.pressMask == 0);  // turning presses no button
+    const PadOverlay right = BuildOverlay(Sample(MoveButtonBit(MoveButton::Circle), 0.0f), p, rt, 0.016f);
+    CHECK(right.stick.x == 1.0f);
+    const PadOverlay both = BuildOverlay(
+        Sample(static_cast<std::uint16_t>(MoveButtonBit(MoveButton::Square) | MoveButtonBit(MoveButton::Circle)), 0.0f),
+        p, rt, 0.016f);
+    CHECK(both.stick.x == 0.0f);
+
+    const struct {
+        MoveButton from;
+        PadButton to;
+    } dpad[] = {{MoveButton::Triangle, PadButton::Up}, {MoveButton::Cross, PadButton::Down},
+                {MoveButton::Select, PadButton::Left}, {MoveButton::Start, PadButton::Right}};
+    for (const auto& d : dpad) {
+        const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(d.from), 0.0f), p, rt, 0.016f);
+        CHECK(o.pressMask == PadButtonBit(d.to));
+    }
+}
+
+TEST(map_right_hand_no_longer_steers_the_stick_by_pointing) {
+    const ControllerProfile p = DefaultPrimaryProfile();
+    CHECK(!p.aimEnabled);
+    ControllerRuntime rt;
+    const PadOverlay o = BuildOverlay(Sample(0, 0.0f), p, rt, 0.016f);
+    CHECK(!o.stickActive);
+}
+
+TEST(map_turn_strength_scales_the_stick) {
+    ControllerProfile p = DefaultSecondaryProfile();
+    p.turnStrength = 0.5f;
+    ControllerRuntime rt;
+    const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(MoveButton::Circle), 0.0f), p, rt, 0.016f);
+    CHECK(o.stick.x == 0.5f);
 }

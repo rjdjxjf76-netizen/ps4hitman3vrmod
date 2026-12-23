@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 
 #include "move_pad_map.hpp"
 
@@ -21,6 +23,8 @@ public:
     virtual bool Start() = 0;
     virtual void Poll(std::array<MoveSample, 2>& out) = 0;
     virtual void Stop() = 0;
+    // The open device handle of slot 0 or 1 (-1 = none). Safe to call from any thread.
+    [[nodiscard]] virtual std::int32_t DeviceHandle(std::size_t /*slot*/) const { return -1; }
 
 protected:
     MoveSource() = default;

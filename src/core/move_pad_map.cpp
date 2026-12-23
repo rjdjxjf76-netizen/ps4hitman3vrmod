@@ -49,17 +49,21 @@ ControllerProfile DefaultPrimaryProfile() {
     SetButton(p, MoveButton::Move, PadAction(PadButton::L2));
     SetButton(p, MoveButton::Select, {ActionKind::Recenter, PadButton::Cross});
     p.trigger = TriggerTarget::R2;
-    p.aimEnabled = true;
+    // Pointing the Move at things is handled by moving the game's tracked device (see tracker.hpp), so steering the
+    // right stick from the pointing direction is off: it would turn the view while you aim.
+    p.aimEnabled = false;
     return p;
 }
 
 ControllerProfile DefaultSecondaryProfile() {
     ControllerProfile p;
-    // Both hands can press the face buttons (interact etc.); they OR together in the overlay.
-    SetButton(p, MoveButton::Cross, PadAction(PadButton::Cross));
-    SetButton(p, MoveButton::Circle, PadAction(PadButton::Circle));
-    SetButton(p, MoveButton::Square, PadAction(PadButton::Square));
-    SetButton(p, MoveButton::Triangle, PadAction(PadButton::Triangle));
+    // The right hand already has the face buttons, so the left hand's are for turning and menus.
+    SetButton(p, MoveButton::Square, {ActionKind::TurnLeft, PadButton::Cross});
+    SetButton(p, MoveButton::Circle, {ActionKind::TurnRight, PadButton::Cross});
+    SetButton(p, MoveButton::Triangle, PadAction(PadButton::Up));
+    SetButton(p, MoveButton::Cross, PadAction(PadButton::Down));
+    SetButton(p, MoveButton::Select, PadAction(PadButton::Left));
+    SetButton(p, MoveButton::Start, PadAction(PadButton::Right));
     SetButton(p, MoveButton::Move, PadAction(PadButton::L1));
     p.trigger = TriggerTarget::L2;
     p.aimEnabled = false;
@@ -80,12 +84,20 @@ PadOverlay BuildOverlay(const MoveSample& m, const ControllerProfile& p, Control
     const bool orientationOk = m.orientationValid && IsUnitQuat(m.orientation);
 
     bool wantRecenter = false;
+    float turn = 0.0f;
+    bool turning = false;
     for (std::size_t i = 0; i < kMoveButtonCount; ++i) {
         const std::uint16_t bit = static_cast<std::uint16_t>(1u << i);
         if ((down & bit) == 0) continue;
         const Action& a = p.buttons[i];
         if (a.kind == ActionKind::Pad) {
             o.pressMask |= PadButtonBit(a.pad);
+        } else if (a.kind == ActionKind::TurnLeft) {
+            turn -= 1.0f;
+            turning = true;
+        } else if (a.kind == ActionKind::TurnRight) {
+            turn += 1.0f;
+            turning = true;
         } else if (a.kind == ActionKind::Recenter && (pressedEdge & bit) != 0) {
             wantRecenter = true;
         }
@@ -117,6 +129,13 @@ PadOverlay BuildOverlay(const MoveSample& m, const ControllerProfile& p, Control
         } else {
             rt.aim.hasPrev = false;
         }
+    }
+
+    // A held turn button beats stick aim. Both turn buttons together cancel.
+    if (turning) {
+        const float strength = std::isfinite(p.turnStrength) ? std::clamp(p.turnStrength, 0.0f, 1.0f) : 1.0f;
+        o.stick = Vec2{std::clamp(turn, -1.0f, 1.0f) * strength, 0.0f};
+        o.stickActive = true;
     }
 
     return o;

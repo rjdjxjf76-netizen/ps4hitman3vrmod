@@ -203,6 +203,7 @@ bool ApplyProfileKey(ControllerProfile& p, std::string_view key, std::string_vie
     if (key == "deadzone") return ranged("deadzone", 0.0f, 0.95f, p.aim.deadzone);
     if (key == "curve") return ranged("curve", 0.25f, 4.0f, p.aim.curveExponent);
     if (key == "smoothing_ms") return ranged("smoothing_ms", 0.0f, 500.0f, p.aim.smoothingMs);
+    if (key == "turn_strength") return ranged("turn_strength", 0.1f, 1.0f, p.turnStrength);
     if (key == "trigger_threshold") return ranged("trigger_threshold", 0.05f, 1.0f, p.triggerDigitalThreshold);
 
     if (key == "aim_mode") {
@@ -238,6 +239,10 @@ bool ApplyProfileKey(ControllerProfile& p, std::string_view key, std::string_vie
             action.kind = ActionKind::None;
         } else if (value == "recenter") {
             action.kind = ActionKind::Recenter;
+        } else if (value == "turn_left") {
+            action.kind = ActionKind::TurnLeft;
+        } else if (value == "turn_right") {
+            action.kind = ActionKind::TurnRight;
         } else if (const auto to = ParsePadButton(value)) {
             action.kind = ActionKind::Pad;
             action.pad = *to;
@@ -443,6 +448,14 @@ ParseResult ParseConfig(std::string_view text) {
                 else if (key == "orientation_axes") ok = ParseAxisMap(value, cfg.orientationAxes);
                 else if (key == "sensor_debug") ok = ParseBool(value, cfg.sensorLog);
                 else if (key == "swap_moves") ok = ParseBool(value, cfg.swapMoves);
+                else if (key == "tracking") {
+                    ok = value == "move" || value == "pad";
+                    if (ok) cfg.trackWithMove = value == "move";
+                } else if (key == "tracking_pitch_offset_deg") {
+                    float degrees = 0.0f;
+                    ok = ParseFloatStrict(value, degrees) && degrees >= -180.0f && degrees <= 180.0f;
+                    if (ok) cfg.trackingPitchOffsetDeg = degrees;
+                }
                 else if (key == "move_user_id") {
                     std::int32_t id = -1;
                     ok = ParseInt32Strict(value, id) && id >= -1;

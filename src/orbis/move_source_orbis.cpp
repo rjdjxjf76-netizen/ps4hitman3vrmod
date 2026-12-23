@@ -18,6 +18,7 @@
 #include <orbis/libkernel.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 
@@ -101,6 +102,11 @@ public:
 
     void Configure(const MoveSourceOptions& options) { options_ = options; }
 
+    std::int32_t DeviceHandle(std::size_t slot) const override {
+        if (slot >= kSlotCount) return -1;
+        return published_[slot].load(std::memory_order_acquire) - 1;  // stored +1 so zero-initialized means none
+    }
+
     bool Start() override {
         if (started_) return true;
         const bool ok = StartImpl();
@@ -163,6 +169,7 @@ public:
                 const bool handleIsDead = ret == moveerr::kInvalidHandle || ret == moveerr::kNotInit ||
                                           ret == moveerr::kFatal;
                 if (handleIsDead) {
+                    published_[i].store(0, std::memory_order_release);
                     (void)api_.close(slot.handle);
                     slot.handle = -1;
                     slot.nextOpenUs = now + kReopenIntervalUs;
@@ -195,6 +202,7 @@ public:
     void Stop() override {
         if (!started_) return;
         started_ = false;
+        for (auto& handle : published_) handle.store(0, std::memory_order_release);
         for (Slot& slot : slots_) {
             if (slot.handle >= 0) (void)api_.close(slot.handle);
         }
@@ -249,6 +257,7 @@ private:
             return;
         }
         slot.handle = handle;
+        published_[index].store(handle + 1, std::memory_order_release);
         slot.fresh.Reset();
         slot.lastStatus = kStatusUnknown;
         hm::Logf("Move slot %zu opened (handle %d)", index, static_cast<int>(handle));
@@ -286,6 +295,7 @@ private:
     bool started_ = false;
     bool ownsInit_ = false;
     std::array<Slot, kSlotCount> slots_{};
+    std::array<std::atomic<std::int32_t>, kSlotCount> published_{};
 };
 
 constinit OrbisMoveSource g_source;

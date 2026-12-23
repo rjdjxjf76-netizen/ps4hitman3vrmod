@@ -33,6 +33,7 @@
 #include "pad_hooks.hpp"
 #include "platform_io.hpp"
 #include "runtime.hpp"
+#include "tracker_hooks.hpp"
 
 #ifndef attr_public
 #define attr_public __attribute__((visibility("default")))
@@ -136,6 +137,8 @@ bool ScanModules(bool logNames) {
 // system library like libSceHmd never appears in it. Ask the sysmodule service about PSVR instead.
 extern "C" std::int32_t HmSysmoduleIsLoaded(std::uint32_t id) __asm__("sceSysmoduleIsLoaded");
 constexpr std::uint32_t kSysmoduleHmd = 0x00D4;  // OpenOrbis orbis/_types/sysmodule.h: ORBIS_SYSMODULE_HMD
+constexpr std::uint32_t kSysmoduleVrTracker = 0x00ED;  // same file: ORBIS_SYSMODULE_VR_TRACKER
+constexpr int kTrackerWaitSeconds = 180;               // then try anyway, in case the query above is no use
 
 bool IsHmdSysmoduleLoaded() {
     static std::int32_t lastLogged = 1;  // sceSysmoduleIsLoaded returns 0 or a negative code, never 1
@@ -218,6 +221,32 @@ bool WaitForActivation(const hm::Config& config) {
     }
 }
 
+// Points the game's controller tracking at the primary Move, once the game has loaded the tracker library.
+void StartTracking(const hm::Config& config) {
+    if (!config.trackWithMove) {
+        hm::Logf("tracking = pad: the DualShock stays the tracked device");
+        return;
+    }
+    hm::Logf("tracker: waiting for the game to load libSceVrTracker");
+    for (int second = 0; second < kTrackerWaitSeconds; ++second) {
+        if (HmSysmoduleIsLoaded(kSysmoduleVrTracker) == 0) break;
+        if (!SleepUs(kPollIntervalUs)) return;
+    }
+    hm::orbis::TrackerOptions options;
+    options.source = hm::orbis::GetMoveSource();
+    options.moveSlot = config.swapMoves ? 1 : 0;
+    options.pitchOffsetDeg = config.trackingPitchOffsetDeg;
+    const int hooks = hm::orbis::InstallTrackerHooks(options);
+    char text[128];
+    if (hooks == 0) {
+        std::snprintf(text, sizeof(text), "hitman3_move: could not hook the tracker, the DualShock stays tracked");
+    } else {
+        std::snprintf(text, sizeof(text), "hitman3_move [12]: tracker hooked (%d of 3)", hooks);
+    }
+    hm::Logf("%s", text);
+    hm::orbis::Notify(text);
+}
+
 // Everything that used to run inside plugin_load, now on the start-up thread after the trigger.
 void ActivatePlugin(const hm::Config& config) {
     hm::orbis::MoveSourceOptions moveOptions;
@@ -254,6 +283,7 @@ void ActivatePlugin(const hm::Config& config) {
         hm::Logf("starting the Move source (attempt %d of %d)", attempt, kMoveStartAttempts);
         if (runtime->Start()) {
             hm::Logf("Move source running");
+            StartTracking(config);
             return;
         }
         if (attempt < kMoveStartAttempts && !SleepUs(kMoveRetryUs)) return;
@@ -318,6 +348,7 @@ std::int32_t attr_public plugin_unload(std::int32_t argc, const char* argv[]) {
     (void)argv;
     g_shutdown.store(true, std::memory_order_release);
     if (hm::Runtime* const runtime = g_runtime.load(std::memory_order_acquire)) runtime->Stop();
+    hm::orbis::DeactivateTrackerHooks();
     hm::orbis::DeactivatePadHooks();
     hm::Logf("plugin_unload: injection off, hooks left as pass-through");
     return 0;

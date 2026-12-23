@@ -25,7 +25,7 @@ TEST(ini_empty_text_gives_defaults_without_warnings) {
     CHECK(r.warningCount == 0);
     CHECK(r.config.enabled);
     CHECK(!r.config.injectAllHandles);
-    CHECK(r.config.profiles[0].aimEnabled);
+    CHECK(!r.config.profiles[0].aimEnabled);  // the tracked pose aims, not the right stick
     CHECK(r.config.profiles[0].trigger == TriggerTarget::R2);
     CHECK(!r.config.profiles[1].aimEnabled);
 }
@@ -226,6 +226,26 @@ TEST(ini_activate_fallback_seconds) {
         CHECK(r.warningCount == 1);
         CHECK(r.config.activation.fallbackSeconds == 45);
     }
+}
+
+TEST(ini_tracking_and_turn_keys) {
+    const Config d = ParseConfig("").config;
+    CHECK(d.trackWithMove);
+    CHECK(d.trackingPitchOffsetDeg == 0.0f);
+
+    const ParseResult r = ParseConfig(
+        "[general]\ntracking = pad\ntracking_pitch_offset_deg = -20\n"
+        "[primary]\nbtn.circle = turn_right\nturn_strength = 0.6\n[secondary]\nbtn.square = turn_left\n");
+    CHECK(r.warningCount == 0);
+    CHECK(!r.config.trackWithMove);
+    CHECK(r.config.trackingPitchOffsetDeg == -20.0f);
+    CHECK(r.config.profiles[0].buttons[static_cast<std::size_t>(MoveButton::Circle)].kind == ActionKind::TurnRight);
+    CHECK(r.config.profiles[1].buttons[static_cast<std::size_t>(MoveButton::Square)].kind == ActionKind::TurnLeft);
+    CHECK(r.config.profiles[0].turnStrength == 0.6f);
+
+    CHECK(ParseConfig("[general]\ntracking = hmd\n").warningCount == 1);
+    CHECK(ParseConfig("[general]\ntracking_pitch_offset_deg = 500\n").warningCount == 1);
+    CHECK(ParseConfig("[primary]\nturn_strength = 0\n").config.profiles[0].turnStrength >= 0.1f);
 }
 
 TEST(ini_notifications_flag) {
