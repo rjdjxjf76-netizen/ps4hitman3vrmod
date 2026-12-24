@@ -15,6 +15,7 @@ add_library(hm_core STATIC
     src/core/fusion.cpp
     src/core/log.cpp
     src/core/math3d.cpp
+    src/core/move_keeper.cpp
     src/core/move_pad_map.cpp
     src/core/pad_apply.cpp
     src/core/runtime.cpp
@@ -27,6 +28,7 @@ add_executable(hm_tests
     tests/test_activation.cpp
     tests/test_aim.cpp
     tests/test_fusion.cpp
+    tests/test_keeper.cpp
     tests/test_map.cpp
     tests/test_math.cpp
     tests/test_move_abi.cpp

@@ -1,27 +1,39 @@
 #pragma once
 
-// Hooks libSceVrTracker for two things: (1) make the game's "tracked DualShock" follow a PS Move, by registering
-// the Move with the tracker and answering the game's question about the pad with the Move's pose, and (2) listen to
-// the headset's results to know which way the player is looking. Layouts: src/core/tracker.hpp.
+// Hooks libSceVrTracker for two things: (1) make the game's "tracked DualShock" follow a PS Move, by answering the
+// game's question about the pad with the pose of the Move that MoveKeeper registered, and (2) listen to the
+// headset's results to know which way the player is looking. Layouts: src/core/tracker.hpp.
 
 #include <cstddef>
 #include <cstdint>
 
-#include "move_source.hpp"
+#include "move_keeper.hpp"
 
 namespace hm::orbis {
 
 struct TrackerOptions {
-    const hm::MoveSource* source = nullptr;  // must live for the rest of the process
-    std::size_t moveSlot = 0;                // which Move takes the DualShock's place
+    const hm::MoveKeeper* keeper = nullptr;  // required; must live for the rest of the process
     float pitchOffsetDeg = 0.0f;
     bool substitutePose = true;  // (1) above
     bool observeHead = true;     // (2) above
 };
 
-// Call once, after the game has loaded libSceVrTracker. Returns how many hooks went in (up to 3 with
-// substitutePose, 1 without); 0 = nothing was changed (GetResult is the one that matters and is tried first).
+// Loads libSceVrTracker (the game's copy, when it has loaded it). false = not possible right now. registerDevice gets
+// sceVrTrackerRegisterDevice, or null if that one export cannot be resolved.
+[[nodiscard]] bool OpenTrackerLibrary(hm::RegisterDeviceFn& registerDevice);
+
+// Call once, after OpenTrackerLibrary() succeeded. Returns how many hooks went in (up to 3 with substitutePose, 1
+// without); 0 = nothing was changed (GetResult is the one that matters and is tried first).
 [[nodiscard]] int InstallTrackerHooks(const TrackerOptions& options);
+
+struct TrackerStats {
+    bool gameAsked = false;     // the hooked GetResult has been called
+    bool headSeen = false;      // a headset result has been recognised
+    bool padAsked = false;      // the game asked about the pad's own handle
+    int moveState = -1;         // latest Move answer: 0 ok, 1 wrong handle, 2 not tracked, 3 bad pose, -1 none yet
+    int ledColour = -1;         // sphere colour number the library reports for the Move, -1 none yet
+};
+[[nodiscard]] TrackerStats GetTrackerStats();
 
 // true while the game is actually being given the Move's pose (within the last half second).
 [[nodiscard]] bool FollowingMove(std::uint64_t nowMicroseconds);

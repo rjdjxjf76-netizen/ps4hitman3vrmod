@@ -22,36 +22,39 @@ namespace hm::orbis {
 
 namespace {
 
-constexpr std::int32_t kAlreadyRegistered = static_cast<std::int32_t>(0x81260804);  // shadPS4 vr_tracker_error.h
-constexpr std::uint32_t kRegisterRetryCalls = 300;  // a refused registration is retried about every few seconds
-constexpr std::size_t kResultBuffer = 4096;         // well over the known struct size, in case the real one is bigger
+constexpr std::size_t kResultBuffer = 4096;       // well over the known struct size, in case the real one is bigger
+constexpr std::uint64_t kPadQuietUs = 200000;     // no per-frame work for the pad this long: follow the headset's
+constexpr std::size_t kDumpBytes = 384;           // of a tracked result, logged once per device to check the layout
 
 using GetResultFn = std::int32_t (*)(const void*, void*);
 using GetResultTargetFn = std::int32_t (*)(const void*, void*, std::int32_t);
 using ParamFn = std::int32_t (*)(const void*);
 using ParamTargetFn = std::int32_t (*)(const void*, std::int32_t);
-using RegisterFn = std::int32_t (*)(std::int32_t, std::int32_t);
 
-CodeHook g_getResult = {{}, "sceVrTrackerGetResult", 2, false, {0}};
-CodeHook g_updateSensor = {{}, "sceVrTrackerUpdateMotionSensorData", 1, false, {0}};
-CodeHook g_cpuProcess = {{}, "sceVrTrackerCpuProcess", 1, false, {0}};
+CodeHook g_getResult = {{}, "sceVrTrackerGetResult", 2, false, {0}, {0}};
+CodeHook g_updateSensor = {{}, "sceVrTrackerUpdateMotionSensorData", 1, false, {0}, {0}};
+CodeHook g_cpuProcess = {{}, "sceVrTrackerCpuProcess", 1, false, {0}, {0}};
 
 TrackerOptions g_options{};  // written before the hooks exist, read-only afterwards
+std::atomic<std::int32_t> g_module{-1};
 std::atomic<bool> g_active{false};
-std::atomic<RegisterFn> g_register{nullptr};
-std::atomic<std::int32_t> g_registered{-1};  // the Move handle the tracker accepted
-std::atomic<std::int32_t> g_padClass{-1};    // pad handle already checked not to be the headset
 std::atomic<std::int32_t> g_headsetHandle{-1};
-std::atomic<std::uint32_t> g_registerCalls{0};
-std::atomic<std::int32_t> g_lastRegisterRet{1};
+std::atomic<std::int32_t> g_controllerHandle{-1};  // the game's DualShock, when recognised by its result
 std::atomic<std::int32_t> g_lastMoveState{-1000};
+std::atomic<std::int32_t> g_ledColour{-1};
 std::atomic<std::int32_t> g_seenHandles[4] = {{-1}, {-1}, {-1}, {-1}};
+std::atomic<std::int32_t> g_dumpedHandles[3] = {{-1}, {-1}, {-1}};
+std::atomic<bool> g_asked{false};
+std::atomic<bool> g_padAsked{false};
 std::atomic<bool> g_loggedSize{false};
 std::atomic<bool> g_loggedSensor{false};
 std::atomic<bool> g_loggedCpu{false};
 std::atomic<bool> g_saidFollowing{false};
 std::atomic<bool> g_saidUnseen{false};
 std::atomic<std::uint32_t> g_unseenCalls{0};
+std::atomic<std::uint32_t> g_unknownCalls{0};
+std::atomic<std::uint64_t> g_padSensorUs{0};
+std::atomic<std::uint64_t> g_padCpuUs{0};
 
 constexpr std::uint64_t kHeadStaleUs = 500000;
 std::atomic<float> g_headYaw{0.0f};
@@ -63,13 +66,13 @@ std::atomic<std::uint64_t> g_followingUs{0};  // last time the game was given th
 std::int32_t CallGetResult(const void* param, void* result) {
     const std::uint64_t target = g_getResult.forwardTarget.load(std::memory_order_acquire);
     if (target != 0) return reinterpret_cast<GetResultTargetFn>(target)(param, result, 0);
-    return Detour_Stub(&g_getResult.detour, GetResultFn, param, result);
+    return reinterpret_cast<GetResultFn>(OriginalAddress(g_getResult))(param, result);
 }
 
 std::int32_t CallParam(CodeHook& hook, const void* param) {
     const std::uint64_t target = hook.forwardTarget.load(std::memory_order_acquire);
     if (target != 0) return reinterpret_cast<ParamTargetFn>(target)(param, 0);
-    return Detour_Stub(&hook.detour, ParamFn, param);
+    return reinterpret_cast<ParamFn>(OriginalAddress(hook))(param);
 }
 
 // Logs the first few different handles the game asks about, to check that one of them is the pad.
@@ -85,28 +88,6 @@ void NoteHandle(std::int32_t handle, std::int32_t ret, std::int32_t pad) {
     }
 }
 
-bool EnsureRegistered(std::int32_t move) {
-    if (g_registered.load(std::memory_order_acquire) == move) return true;
-    const RegisterFn registerDevice = g_register.load(std::memory_order_acquire);
-    if (registerDevice == nullptr || g_registerCalls.fetch_add(1) % kRegisterRetryCalls != 0) return false;
-
-    const std::int32_t ret = registerDevice(hm::vrt::kDeviceMove, move);
-    if (ret != g_lastRegisterRet.exchange(ret)) {
-        hm::Logf("tracker: register Move handle %d returned 0x%x", static_cast<int>(move), static_cast<unsigned>(ret));
-        char text[120];
-        if (ret == 0 || ret == kAlreadyRegistered) {
-            std::snprintf(text, sizeof(text), "hitman3_move [13]: Move registered with the tracker");
-        } else {
-            std::snprintf(text, sizeof(text), "hitman3_move: the tracker refused the Move (0x%x)",
-                          static_cast<unsigned>(ret));
-        }
-        Notify(text);
-    }
-    if (ret != 0 && ret != kAlreadyRegistered) return false;
-    g_registered.store(move, std::memory_order_release);
-    return true;
-}
-
 // Reports how the Move's own tracking is going, only when it changes. state: PoseCheck, or a library error.
 void NoteMoveState(std::int32_t state) {
     if (state == g_lastMoveState.exchange(state)) return;
@@ -114,19 +95,55 @@ void NoteMoveState(std::int32_t state) {
              static_cast<int>(state), static_cast<unsigned>(state));
 }
 
-// A result the game asked for about something other than the pad: keep the heading if it is the headset's.
-void NoteHead(std::int32_t handle, const std::uint8_t* result) {
-    const std::int32_t known = g_headsetHandle.load();
-    if ((known >= 0 && handle != known) || handle == g_registered.load()) return;
+// Once per device: the start of a tracked result, so that the assumed layout can be checked against the console. A
+// result that stays unreadable is dumped too (anyway = true), because a wrong layout would never look "tracked".
+void DumpResult(std::int32_t handle, const std::uint8_t* zeroed, bool anyway) {
+    if (!anyway && hm::vrt::ReadU32(zeroed, hm::vrt::kResultStatus) != hm::vrt::kStatusTracking) return;
+    for (auto& slot : g_dumpedHandles) {
+        std::int32_t expected = -1;
+        if (slot.load() == handle) return;
+        if (!slot.compare_exchange_strong(expected, handle)) continue;
+        for (std::size_t line = 0; line < kDumpBytes; line += 32) {
+            char hex[32 * 2 + 1];
+            for (std::size_t i = 0; i < 32; ++i) std::snprintf(hex + i * 2, 3, "%02x", zeroed[line + i]);
+            hm::Logf("tracker: handle %d +%03zx %s", static_cast<int>(handle), line, hex);
+        }
+        return;
+    }
+}
+
+// What the game is asking about, judged from the library's answer written into our own zeroed buffer.
+hm::vrt::ResultKind KindOf(std::int32_t handle, const void* param) {
+    if (handle == g_headsetHandle.load()) return hm::vrt::ResultKind::Headset;
+    if (handle == g_controllerHandle.load()) return hm::vrt::ResultKind::Controller;
+
+    alignas(16) std::uint8_t zeroed[kResultBuffer];
+    std::memset(zeroed, 0, sizeof(zeroed));
+    if (CallGetResult(param, zeroed) != 0) return hm::vrt::ResultKind::Unknown;
+    const hm::vrt::ResultKind kind = hm::vrt::ClassifyResult(zeroed);
+    constexpr std::uint32_t kUnreadableCalls = 600;
+    DumpResult(handle, zeroed,
+               kind == hm::vrt::ResultKind::Unknown && g_unknownCalls.fetch_add(1) == kUnreadableCalls);
+    if (kind == hm::vrt::ResultKind::Headset) {
+        g_headsetHandle.store(handle);
+        hm::Logf("tracker: handle %d is the headset", static_cast<int>(handle));
+        return kind;
+    }
+    // "Not a headset" only means something once a headset has been recognised with the same layout.
+    if (kind == hm::vrt::ResultKind::Controller && g_headsetHandle.load() >= 0) {
+        g_controllerHandle.store(handle);
+        hm::Logf("tracker: handle %d is a controller", static_cast<int>(handle));
+        return kind;
+    }
+    return hm::vrt::ResultKind::Unknown;
+}
+
+// A result for the headset: keep the heading.
+void NoteHead(const std::uint8_t* result) {
     float yaw = 0.0f;
     if (hm::vrt::ReadHeadYaw(result, yaw)) {
-        if (known < 0) {
-            g_headsetHandle.store(handle);
-            hm::Logf("tracker: handle %d is the headset, heading %.0f degrees", static_cast<int>(handle),
-                     static_cast<double>(hm::RadToDeg(yaw)));
-        }
         g_headYaw.store(yaw, std::memory_order_relaxed);
-    } else if (known < 0 || g_headYawUs.load() == 0) {
+    } else if (g_headYawUs.load() == 0) {
         return;  // looking straight up or down keeps the last heading, but there has to be one
     }
     g_headYawUs.store(NowMicroseconds(), std::memory_order_release);
@@ -136,50 +153,35 @@ void NoteHead(std::int32_t handle, const std::uint8_t* result) {
 std::int32_t GetResultHook(const void* param, void* result) {
     const std::int32_t ret = CallGetResult(param, result);
     if (!g_active.load(std::memory_order_acquire) || param == nullptr || result == nullptr) return ret;
+    g_asked.store(true, std::memory_order_relaxed);
 
     const std::uint32_t size = hm::vrt::ReadU32(param, 0);
     const std::int32_t handle = static_cast<std::int32_t>(hm::vrt::ReadU32(param, 4));
     const std::int32_t pad = CurrentPadHandle();
     NoteHandle(handle, ret, pad);
-    if (size != hm::vrt::kGetResultParamSize) {
-        if (!g_loggedSize.exchange(true)) {
-            hm::Logf("tracker: GetResult parameter is %u bytes, expected %u: leaving tracking alone", size,
-                     hm::vrt::kGetResultParamSize);
-            Notify("hitman3_move: unknown tracker layout, the DualShock stays tracked (see the log)");
-        }
+    if (size != hm::vrt::kGetResultParamSize && !g_loggedSize.exchange(true)) {
+        hm::Logf("tracker: GetResult parameter is %u bytes, not the declared %u", size, hm::vrt::kGetResultParamSize);
+    }
+    if (!hm::vrt::PlausibleParamSize(size)) return ret;
+
+    const hm::vrt::ResultKind kind = KindOf(handle, param);
+    if (kind == hm::vrt::ResultKind::Headset) {
+        if (ret == 0 && g_options.observeHead) NoteHead(static_cast<const std::uint8_t*>(result));
         return ret;
     }
-    if (pad < 0) return ret;
-    if (handle != pad) {
-        if (ret == 0 && g_options.observeHead) NoteHead(handle, static_cast<const std::uint8_t*>(result));
-        return ret;
-    }
+    const std::int32_t move = g_options.keeper->RegisteredHandle();
+    if (handle == move) return ret;  // the game's own question about a Move is left alone
+    // The pad's handle, or another tracked controller (the DualShock under whatever number the tracker knows it by).
+    const bool isPad = handle == pad;
+    if (isPad) g_padAsked.store(true, std::memory_order_relaxed);
+    if (!isPad && kind != hm::vrt::ResultKind::Controller) return ret;
     // A switched-off DualShock may make the library refuse the question; the Move can still answer it.
-    if (ret != 0 && !StandingInForPad()) return ret;
-    if (!g_options.substitutePose || handle == g_headsetHandle.load()) return ret;
+    if (ret != 0 && !(isPad && StandingInForPad())) return ret;
+    if (!g_options.substitutePose || move < 0) return ret;
 
-    const std::int32_t move = g_options.source->DeviceHandle(g_options.moveSlot);
-    if (move < 0 || !EnsureRegistered(move)) return ret;
-
-    alignas(16) std::uint8_t query[hm::vrt::kGetResultParamSize];
-    std::memcpy(query, param, sizeof(query));
+    alignas(16) std::uint8_t query[hm::vrt::kMaxParamBytes] = {};
+    std::memcpy(query, param, size);
     alignas(16) std::uint8_t other[kResultBuffer];
-
-    // Make sure this handle is not the headset's (the two handle numbers come from different libraries). The
-    // DualShock itself may well be out of the camera's sight while the Moves are in use, so that must not matter.
-    if (ret == 0 && g_padClass.load() != handle) {
-        std::memset(other, 0, sizeof(other));
-        if (CallGetResult(query, other) != 0) return ret;
-        if (hm::vrt::LooksLikeHeadset(other)) {
-            g_headsetHandle.store(handle);
-            hm::Logf("tracker: handle %d is the headset although it matches the pad handle: not replaced",
-                     static_cast<int>(handle));
-            return ret;
-        }
-        // Stop checking once it has been seen tracked without eye or head poses.
-        if (hm::vrt::ReadU32(other, hm::vrt::kResultStatus) == hm::vrt::kStatusTracking) g_padClass.store(handle);
-    }
-
     hm::vrt::WriteU32(query, 4, static_cast<std::uint32_t>(move));
     std::memset(other, 0, sizeof(other));
     const std::int32_t moveRet = CallGetResult(query, other);
@@ -188,6 +190,14 @@ std::int32_t GetResultHook(const void* param, void* result) {
         return ret;
     }
 
+    if (hm::vrt::ReadU32(other, hm::vrt::kResultHandle) == static_cast<std::uint32_t>(move)) {
+        g_ledColour.store(static_cast<std::int32_t>(hm::vrt::ReadU32(other, hm::vrt::kResultLedColor)),
+                          std::memory_order_relaxed);
+    }
+    if (hm::vrt::LooksLikeHeadset(other)) {  // the number means the headset to the tracker: never put it in a hand
+        NoteMoveState(static_cast<std::int32_t>(hm::vrt::PoseCheck::WrongHandle));
+        return ret;
+    }
     const hm::vrt::PoseCheck check = hm::vrt::SubstitutePose(other, move, static_cast<std::uint8_t*>(result),
                                                              g_options.pitchOffsetDeg);
     NoteMoveState(static_cast<std::int32_t>(check));
@@ -210,17 +220,24 @@ std::int32_t GetResultHook(const void* param, void* result) {
     return answered ? 0 : ret;
 }
 
-// Whatever per-frame work the game asks for on the DualShock, ask for on the Move too.
+// Whatever per-frame work the game asks for on the DualShock, ask for on the Move too. With the DualShock switched
+// off the game may stop asking for it, so then the headset's calls set the pace.
 std::int32_t UpdateSensorHook(const void* param) {
     const std::int32_t ret = CallParam(g_updateSensor, param);
-    const std::int32_t move = g_registered.load(std::memory_order_acquire);
-    if (!g_active.load(std::memory_order_acquire) || param == nullptr || move < 0) return ret;
-    if (hm::vrt::ReadU32(param, 0) != hm::vrt::kUpdateSensorParamSize ||
-        hm::vrt::ReadU32(param, 4) != static_cast<std::uint32_t>(hm::vrt::kDeviceDualShock4)) {
+    if (!g_active.load(std::memory_order_acquire) || param == nullptr) return ret;
+    const std::int32_t move = g_options.keeper->RegisteredHandle();
+    const std::uint32_t size = hm::vrt::ReadU32(param, 0);
+    if (move < 0 || !hm::vrt::PlausibleParamSize(size)) return ret;
+
+    const std::int32_t type = static_cast<std::int32_t>(hm::vrt::ReadU32(param, 4));
+    const std::uint64_t now = NowMicroseconds();
+    if (type == hm::vrt::kDeviceDualShock4) {
+        g_padSensorUs.store(now, std::memory_order_relaxed);
+    } else if (type != hm::vrt::kDeviceHmd || now - g_padSensorUs.load(std::memory_order_relaxed) < kPadQuietUs) {
         return ret;
     }
-    alignas(16) std::uint8_t copy[hm::vrt::kUpdateSensorParamSize];
-    std::memcpy(copy, param, sizeof(copy));
+    alignas(16) std::uint8_t copy[hm::vrt::kMaxParamBytes] = {};
+    std::memcpy(copy, param, size);
     hm::vrt::WriteU32(copy, 4, static_cast<std::uint32_t>(hm::vrt::kDeviceMove));
     hm::vrt::WriteU32(copy, 8, hm::vrt::kModeByHandle);
     hm::vrt::WriteU32(copy, 12, static_cast<std::uint32_t>(move));
@@ -231,15 +248,22 @@ std::int32_t UpdateSensorHook(const void* param) {
 
 std::int32_t CpuProcessHook(const void* param) {
     const std::int32_t ret = CallParam(g_cpuProcess, param);
-    const std::int32_t move = g_registered.load(std::memory_order_acquire);
-    if (!g_active.load(std::memory_order_acquire) || param == nullptr || move < 0) return ret;
-    if (hm::vrt::ReadU32(param, 0) != hm::vrt::kCpuProcessParamSize ||
-        hm::vrt::ReadU32(param, 4) != hm::vrt::kModeByHandle ||
-        static_cast<std::int32_t>(hm::vrt::ReadU32(param, 8)) != CurrentPadHandle()) {
+    if (!g_active.load(std::memory_order_acquire) || param == nullptr) return ret;
+    const std::int32_t move = g_options.keeper->RegisteredHandle();
+    const std::uint32_t size = hm::vrt::ReadU32(param, 0);
+    if (move < 0 || !hm::vrt::PlausibleParamSize(size) || hm::vrt::ReadU32(param, 4) != hm::vrt::kModeByHandle) {
         return ret;  // "process everything" already includes the Move
     }
-    alignas(16) std::uint8_t copy[hm::vrt::kCpuProcessParamSize];
-    std::memcpy(copy, param, sizeof(copy));
+    const std::int32_t handle = static_cast<std::int32_t>(hm::vrt::ReadU32(param, 8));
+    const std::uint64_t now = NowMicroseconds();
+    if (handle == move) return ret;
+    if (handle == CurrentPadHandle() || handle == g_controllerHandle.load()) {
+        g_padCpuUs.store(now, std::memory_order_relaxed);
+    } else if (handle != g_headsetHandle.load() || now - g_padCpuUs.load(std::memory_order_relaxed) < kPadQuietUs) {
+        return ret;
+    }
+    alignas(16) std::uint8_t copy[hm::vrt::kMaxParamBytes] = {};
+    std::memcpy(copy, param, size);
     hm::vrt::WriteU32(copy, 8, static_cast<std::uint32_t>(move));
     const std::int32_t moveRet = CallParam(g_cpuProcess, copy);
     if (!g_loggedCpu.exchange(true)) hm::Logf("tracker: Move CPU processing returned 0x%x", static_cast<unsigned>(moveRet));
@@ -258,28 +282,33 @@ std::uint64_t Resolve(std::int32_t module, const char* name) {
 
 }  // namespace
 
-int InstallTrackerHooks(const TrackerOptions& options) {
-    if (options.source == nullptr) return 0;
-    g_options = options;
-
+bool OpenTrackerLibrary(hm::RegisterDeviceFn& registerDevice) {
+    registerDevice = nullptr;
     const char* const word = sceKernelGetFsSandboxRandomWord();
     if (word == nullptr) {
         hm::Logf("tracker: no sandbox word, cannot build the module path");
-        return 0;
+        return false;
     }
     char path[256];
     std::snprintf(path, sizeof(path), "/%s/common/lib/libSceVrTracker.sprx", word);
-    // Already loaded by the game, so this only returns its handle.
+    // When the game has loaded it already, this only returns its handle.
     const std::int32_t module = static_cast<std::int32_t>(sceKernelLoadStartModule(path, 0, nullptr, 0, nullptr, nullptr));
     if (module < 0) {
         hm::Logf("tracker: cannot open libSceVrTracker (0x%x)", static_cast<unsigned>(module));
-        return 0;
+        return false;
     }
+    g_module.store(module, std::memory_order_release);
+    registerDevice = reinterpret_cast<hm::RegisterDeviceFn>(Resolve(module, "sceVrTrackerRegisterDevice"));
+    return true;
+}
+
+int InstallTrackerHooks(const TrackerOptions& options) {
+    const std::int32_t module = g_module.load(std::memory_order_acquire);
+    if (options.keeper == nullptr || module < 0) return 0;
+    g_options = options;
 
     const std::uint64_t getResult = Resolve(module, "sceVrTrackerGetResult");
-    const std::uint64_t registerDevice = Resolve(module, "sceVrTrackerRegisterDevice");
-    if (getResult == 0 || (options.substitutePose && registerDevice == 0)) return 0;
-    g_register.store(reinterpret_cast<RegisterFn>(registerDevice), std::memory_order_release);
+    if (getResult == 0) return 0;
 
     g_active.store(true, std::memory_order_release);
     if (!InstallCodeHook(g_getResult, getResult, reinterpret_cast<void*>(&GetResultHook))) {
@@ -300,6 +329,17 @@ int InstallTrackerHooks(const TrackerOptions& options) {
 }
 
 void DeactivateTrackerHooks() { g_active.store(false, std::memory_order_release); }
+
+TrackerStats GetTrackerStats() {
+    TrackerStats stats;
+    stats.gameAsked = g_asked.load(std::memory_order_relaxed);
+    stats.headSeen = g_headYawUs.load(std::memory_order_relaxed) != 0;
+    stats.padAsked = g_padAsked.load(std::memory_order_relaxed);
+    const std::int32_t state = g_lastMoveState.load(std::memory_order_relaxed);
+    stats.moveState = state == -1000 ? -1 : static_cast<int>(state);
+    stats.ledColour = static_cast<int>(g_ledColour.load(std::memory_order_relaxed));
+    return stats;
+}
 
 bool FollowingMove(std::uint64_t nowUs) {
     const std::uint64_t seen = g_followingUs.load(std::memory_order_acquire);

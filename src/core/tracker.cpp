@@ -28,6 +28,17 @@ bool LooksLikeHeadset(const std::uint8_t* result) {
     return false;
 }
 
+ResultKind ClassifyResult(const std::uint8_t* zeroedResult) {
+    if (LooksLikeHeadset(zeroedResult)) return ResultKind::Headset;
+    if (ReadU32(zeroedResult, kResultStatus) != kStatusTracking) return ResultKind::Unknown;
+    Quat q;
+    std::memcpy(&q.x, zeroedResult + kResultPose + 16, sizeof(float));
+    std::memcpy(&q.y, zeroedResult + kResultPose + 20, sizeof(float));
+    std::memcpy(&q.z, zeroedResult + kResultPose + 24, sizeof(float));
+    std::memcpy(&q.w, zeroedResult + kResultPose + 28, sizeof(float));
+    return IsUnitQuat(q, 0.1f) ? ResultKind::Controller : ResultKind::Unknown;
+}
+
 bool ReadHeadYaw(const std::uint8_t* result, float& yaw) {
     for (const std::size_t pose : {3u, 1u}) {  // head, else the left eye
         Quat q;

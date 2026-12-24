@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <new>
 
 #include "Syscall.h"
@@ -27,6 +28,7 @@
 #include "activation.hpp"
 #include "config.hpp"
 #include "log.hpp"
+#include "move_keeper.hpp"
 #include "move_source_orbis.hpp"
 #include "notify.hpp"
 #include "pad_hooks.hpp"
@@ -90,6 +92,7 @@ std::atomic<int> g_state{kNotLoaded};
 std::atomic<bool> g_shutdown{false};
 alignas(hm::Runtime) unsigned char g_runtimeStorage[sizeof(hm::Runtime)];
 std::atomic<hm::Runtime*> g_runtime{nullptr};
+alignas(hm::MoveKeeper) unsigned char g_keeperStorage[sizeof(hm::MoveKeeper)];  // read by the tracker hooks for good
 
 void LogLine(const char* line) { hm::orbis::AppendLogLine(line); }
 
@@ -136,7 +139,10 @@ bool ScanModules(bool logNames) {
 extern "C" std::int32_t HmSysmoduleIsLoaded(std::uint32_t id) __asm__("sceSysmoduleIsLoaded");
 constexpr std::uint32_t kSysmoduleHmd = 0x00D4;  // OpenOrbis orbis/_types/sysmodule.h: ORBIS_SYSMODULE_HMD
 constexpr std::uint32_t kSysmoduleVrTracker = 0x00ED;  // same file: ORBIS_SYSMODULE_VR_TRACKER
-constexpr int kTrackerWaitSeconds = 180;               // then try anyway, in case the query above is no use
+constexpr int kTrackerWaitSeconds = 20;                // then try anyway, in case the query above is no use
+constexpr std::uint32_t kKeeperTickUs = 500'000;       // how often the Move is offered to the tracker
+constexpr std::uint32_t kReopenTicks = 20;             // ticks between attempts to open the tracker library
+constexpr std::uint32_t kReportTicks[] = {40, 120, 300};  // about 20, 60 and 150 s: the on-screen report
 
 bool IsHmdSysmoduleLoaded() {
     static std::int32_t lastLogged = 1;  // sceSysmoduleIsLoaded returns 0 or a negative code, never 1
@@ -204,33 +210,83 @@ bool WaitForActivation(const hm::Config& config) {
     }
 }
 
-// Once the game has loaded the tracker library: points the game's controller tracking at the primary Move, and
-// listens to the headset for the walking direction.
-void StartTracking(const hm::Config& config) {
+// One line that says how far tracking got, on screen and in the log, because the log cannot always be fetched.
+void Report(int hooks, const hm::MoveKeeper& keeper) {
+    const hm::orbis::TrackerStats stats = hm::orbis::GetTrackerStats();
+    char reg[16];
+    if (keeper.RegisteredHandle() >= 0) {
+        std::snprintf(reg, sizeof(reg), "ok");
+    } else if (keeper.Tried()) {
+        std::snprintf(reg, sizeof(reg), "0x%x", static_cast<unsigned>(keeper.LastError()));
+    } else {
+        std::snprintf(reg, sizeof(reg), "no");
+    }
+    char text[160];
+    std::snprintf(text, sizeof(text),
+                  "hitman3_move report: hooks=%d asked=%d head=%d pad=%d reg=%s lights=%d move=%d led=%d", hooks,
+                  stats.gameAsked ? 1 : 0, stats.headSeen ? 1 : 0, stats.padAsked ? 1 : 0, reg, keeper.SpheresLit(),
+                  stats.moveState, stats.ledColour);
+    hm::Logf("%s", text);
+    hm::orbis::Notify(text);
+}
+
+// Lights the Moves, offers the primary one to the game's tracker in place of the DualShock, and hooks the tracker for
+// its pose and for the headset's heading. Runs for as long as the plugin does.
+void RunTracking(const hm::Config& config) {
     const bool observeHead = config.walkDirection != hm::WalkDirection::Game;
     if (!config.trackWithMove) hm::Logf("tracking = pad: the DualShock stays the tracked device");
-    if (!config.trackWithMove && !observeHead) return;
+
     hm::Logf("tracker: waiting for the game to load libSceVrTracker");
     for (int second = 0; second < kTrackerWaitSeconds; ++second) {
         if (HmSysmoduleIsLoaded(kSysmoduleVrTracker) == 0) break;
         if (!SleepUs(kPollIntervalUs)) return;
     }
-    hm::orbis::TrackerOptions options;
-    options.source = hm::orbis::GetMoveSource();
-    options.moveSlot = config.swapMoves ? 1 : 0;
-    options.pitchOffsetDeg = config.trackingPitchOffsetDeg;
-    options.substitutePose = config.trackWithMove;
-    options.observeHead = observeHead;
-    const int hooks = hm::orbis::InstallTrackerHooks(options);
-    char text[128];
-    if (hooks == 0) {
-        std::snprintf(text, sizeof(text), "hitman3_move: could not hook the tracker (see the log)");
-    } else {
-        std::snprintf(text, sizeof(text), "hitman3_move [12]: tracker hooked (%d of %d)", hooks,
-                      config.trackWithMove ? 3 : 1);
+
+    auto* const keeper = new (g_keeperStorage) hm::MoveKeeper(*hm::orbis::GetMoveSource(), config.swapMoves ? 1 : 0);
+    hm::RegisterDeviceFn registerDevice = nullptr;
+    bool open = false;
+    int hooks = 0;
+    std::size_t report = 0;
+    for (std::uint32_t tick = 0;; ++tick) {
+        if (!open && tick % kReopenTicks == 0 && hm::orbis::OpenTrackerLibrary(registerDevice)) {
+            open = true;
+            hm::orbis::TrackerOptions options;
+            options.keeper = keeper;
+            options.pitchOffsetDeg = config.trackingPitchOffsetDeg;
+            options.substitutePose = config.trackWithMove;
+            options.observeHead = observeHead;
+            hooks = hm::orbis::InstallTrackerHooks(options);
+            char text[128];
+            if (hooks == 0) {
+                std::snprintf(text, sizeof(text), "hitman3_move: could not hook the tracker (see the log)");
+            } else {
+                std::snprintf(text, sizeof(text), "hitman3_move [12]: tracker hooked (%d of %d)", hooks,
+                              config.trackWithMove ? 3 : 1);
+            }
+            hm::Logf("%s", text);
+            hm::orbis::Notify(text);
+        }
+
+        const hm::orbis::TrackerStats stats = hm::orbis::GetTrackerStats();
+        const hm::KeeperEvent event = keeper->Tick(config.trackWithMove ? registerDevice : nullptr,
+                                                   hm::TrackView{stats.ledColour, stats.moveState == 0});
+        if (event == hm::KeeperEvent::Registered) {
+            hm::Logf("tracker: the Move (handle %d) is registered", static_cast<int>(keeper->RegisteredHandle()));
+            hm::orbis::Notify("hitman3_move [13]: Move registered with the tracker");
+        } else if (event == hm::KeeperEvent::Refused) {
+            char text[96];
+            std::snprintf(text, sizeof(text), "hitman3_move: the tracker refused the Move (0x%x)",
+                          static_cast<unsigned>(keeper->LastError()));
+            hm::Logf("%s", text);
+            hm::orbis::Notify(text);
+        }
+
+        if (report < std::size(kReportTicks) && tick == kReportTicks[report]) {
+            ++report;
+            Report(hooks, *keeper);
+        }
+        if (!SleepUs(kKeeperTickUs)) return;
     }
-    hm::Logf("%s", text);
-    hm::orbis::Notify(text);
 }
 
 // Everything that used to run inside plugin_load, now on the start-up thread after the trigger.
@@ -269,7 +325,7 @@ void ActivatePlugin(const hm::Config& config) {
         hm::Logf("starting the Move source (attempt %d of %d)", attempt, kMoveStartAttempts);
         if (runtime->Start()) {
             hm::Logf("Move source running");
-            StartTracking(config);
+            RunTracking(config);
             return;
         }
         if (attempt < kMoveStartAttempts && !SleepUs(kMoveRetryUs)) return;

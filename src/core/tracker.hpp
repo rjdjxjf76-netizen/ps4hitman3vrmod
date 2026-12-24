@@ -19,6 +19,15 @@ inline constexpr std::uint32_t kUpdateSensorParamSize = 32;  // u32 size; u32 de
 inline constexpr std::uint32_t kCpuProcessParamSize = 32;    // u32 size; u32 operation_mode; s32 handle
 inline constexpr std::size_t kResultSize = 1520;             // sizeof(OrbisVrTrackerResultData)
 
+// A parameter struct of a size other than the declared one is passed on at its own size, within these limits: the
+// declarations are reverse engineered, and only the leading fields are used.
+inline constexpr std::uint32_t kMinParamBytes = 16;
+inline constexpr std::uint32_t kMaxParamBytes = 256;
+[[nodiscard]] constexpr bool PlausibleParamSize(std::uint32_t size) {
+    return size >= kMinParamBytes && size <= kMaxParamBytes;
+}
+
+inline constexpr std::int32_t kDeviceHmd = 0;
 inline constexpr std::int32_t kDeviceDualShock4 = 1;
 inline constexpr std::int32_t kDeviceMove = 2;
 inline constexpr std::uint32_t kModeByHandle = 1;  // both "operation_mode" enums use 1 for "this handle only"
@@ -47,6 +56,16 @@ enum class PoseCheck {
 // true if a result (read into a zeroed buffer) carries eye and head poses, i.e. it is the headset's. A guard in
 // case the headset's handle number equals the pad's: the head must never be replaced by a hand.
 [[nodiscard]] bool LooksLikeHeadset(const std::uint8_t* result);
+
+enum class ResultKind {
+    Unknown,     // not tracked right now: cannot tell
+    Headset,     // carries eye or head poses
+    Controller,  // tracked, with a device pose only
+};
+
+// What a result is about. It must have been written by the library into a ZEROED buffer: a reused one can still hold
+// the headset's poses.
+[[nodiscard]] ResultKind ClassifyResult(const std::uint8_t* zeroedResult);
 
 // Heading of the head from a headset result (see YawOf). false if it carries no usable head or eye orientation.
 [[nodiscard]] bool ReadHeadYaw(const std::uint8_t* result, float& yaw);

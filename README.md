@@ -17,12 +17,13 @@ game sees, and hands the game's VR tracker the right Move's pose in place of the
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, runtime | Built and tested on the host. 174 tests pass with the SDK, 153 without (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): swing, fusion, aim, button mapping, runtime | Built and tested on the host. 190 tests pass with the SDK, 167 without (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
 | The `.prx` file | **Not produced here.** The sandbox has no OpenOrbis toolchain release. It is built by the GitHub workflow below. |
-| Tracker hook (`tracker_hooks.cpp`, `src/core/tracker.cpp`) | The byte-level logic is host-tested. The hook itself is compiled only and **never run on a console**. |
+| Tracker hook and sphere lights (`tracker_hooks.cpp`, `src/core/tracker.cpp`, `move_keeper.cpp`) | The byte-level and light logic is host-tested. The hooks themselves are compiled only and **never run on a console**. |
+| Sphere lights, head steering and tracked Move on build-17 | Tester reported that none of them worked. build-18 reworks that path and has not been tried. |
 | Arm-swing walking on a console | Reported working by the tester on build-14. |
 
 ## Arm-swing running
@@ -92,9 +93,10 @@ start one background thread, a second popup (`loaded, idle until VR`). The threa
    it changes. If no such module shows up within 45 seconds, it starts anyway;
 3. only then loads libScePad, installs the two pad hooks, waits 3 seconds and starts the Move library
    (`sceMoveInit`, opens slots 0 and 1). The Move start is retried up to 3 times, 5 s apart;
-4. waits for the game to load `libSceVrTracker` (up to 180 s, then tries anyway) and hooks it.
+4. waits for the game to load `libSceVrTracker` (up to 20 s, then tries anyway), hooks it, and then twice a second
+   for as long as the game runs lights the Move spheres and offers the right Move to the tracker until it takes it.
 
-Popups, numbered, in roughly the order they appear (12 to 15 run alongside 6 to 11). The last number you saw is how far it got:
+Popups, numbered, in roughly the order they appear (12 to 15 run alongside 6 to 11):
 
 | # | Popup | Means |
 |---|---|---|
@@ -109,11 +111,40 @@ Popups, numbered, in roughly the order they appear (12 to 15 run alongside 6 to 
 | 9 | `Move N is sending data` | Fresh sensor data is arriving. |
 | 10 | `Move N input seen (raw buttons ...)` | A button or the trigger was pressed on that Move. |
 | 11 | `Move input applied to the pad (handle N)` | The overlay carried input and was merged into the game's pad data. |
-| 12 | `tracker hooked (N of 3)` | The VR tracker hooks are in. `the tracker hook could not be installed` means they are not. |
+| 12 | `tracker hooked (N of 3)` | The VR tracker hooks are in. `could not hook the tracker` means they are not. |
 | 13 | `Move registered with the tracker` | The tracker accepted the right Move. `the tracker refused the Move (0x...)` means it did not. |
 | 14 | `the game is now tracking the Move` | The game has been given the Move's pose at least once. |
 | 15 | `walking follows the headset` | A headset orientation was read from the tracker. |
 | 16 | `DualShock is off, the Moves are standing in` | The pad has read as not connected for a while and the Moves are being presented as it. |
+
+### Sphere colours
+
+| Right Move's sphere | Means |
+|---|---|
+| Off | The plugin never opened it, or the light call failed. |
+| Steady white | The plugin has it. The tracker has not taken it yet. |
+| Blinking white | The tracker refused it. |
+| Any other colour | The tracker took it. |
+
+The left Move stays white, because the game tracks one controller. If the colour is on the hand you do not aim with,
+swap the two Moves between your hands.
+
+### The report popup
+
+About 20 s, 60 s and 150 s after tracking starts, one line is shown and logged:
+
+    hitman3_move report: hooks=3 asked=1 head=1 pad=1 reg=ok lights=2 move=0 led=1
+
+| Field | Means |
+|---|---|
+| `hooks` | Tracker hooks installed, out of 3. |
+| `asked` | 1 = the game has called the hooked tracker query. |
+| `head` | 1 = a headset orientation has been read. Without it walking cannot follow your look. |
+| `pad` | 1 = the game has asked the tracker about the DualShock's handle. |
+| `reg` | `ok` = the tracker took the Move; `no` = not asked yet; `0x...` = the tracker's error. |
+| `lights` | Spheres that accepted a colour. |
+| `move` | -1 no answer yet, 0 tracked, 1 wrong handle, 2 not seen by the camera, 3 bad pose, anything else is an error code. |
+| `led` | Sphere colour number the tracker reports for the Move (-1 none yet). |
 
 If 11 shows and the game still ignores the Move, the game is not looking at the data the hook edits. If
 `Move input seen but the system owns the pad` shows instead, the pad is flagged as intercepted by the system.
@@ -129,7 +160,7 @@ exists. Without the plugin the game must start: put a `;` in front of the `hitma
 `/data/GoldHEN/plugins.ini` to check that first.
 
 **1. Check the hook layer.** Start the game and open the log. For each of `scePadReadState` and `scePadRead` you
-should see `<name> at 0x..., first bytes: ...` and then `<name> hooked (x64|x32|forwarder ...)` or `<name> not hooked: <reason>`.
+should see `<name> at 0x..., first bytes: ...` and then `<name> hooked (x64|near|forwarder ...)` or `<name> not hooked: <reason>`.
 After the game reads the pad, `first <name> call: ...` appears. Success is at least one `hooked` line and a
 `first ... call` line for the function the game really uses. If a function says `not hooked`, send me its
 `first bytes:` line and the reason.
@@ -144,7 +175,10 @@ After the game reads the pad, `first <name> call: ...` appears. Success is at le
 To check the sensor axes, build with `Config::sensorLog = true`: hold the Move still, sphere forward, buttons up, and
 the logged `|a|^2` should be about 1.0 with the 1 G on raw Y.
 
-**3. Check the DualShock-off mode.** Start the game with the DualShock on, wait for popups 11, 14 and 15, then switch
+**3. Check tracking.** With the DualShock on, look at the right Move's sphere and wait for the first report popup.
+Hold the Move where the PS Camera can see it. Then look left and swing both arms: you should walk left.
+
+**4. Check the DualShock-off mode.** Start the game with the DualShock on, wait for popups 11, 14 and 15, then switch
 it off (hold PS, or Quick Menu). Popup 16 should show within a few seconds and the Moves should keep working. If the
 game says the controller was disconnected, send the log.
 
@@ -162,14 +196,13 @@ Read from the SDK source (GoldHEN_Plugins_SDK commit `bcea3c7e`), not observed o
 
 - Entry points are `plugin_load` / `plugin_unload` plus exported `g_plugin*` strings. GoldHEN's loader calls
   `plugin_unload` only if `plugin_load` returns non-zero, and never unloads the module.
-- The plugin prefers the SDK's x64 detour (absolute jump, no distance limit) and falls back to x32. In x32 mode
-  the SDK truncates the jump offset silently if its malloc'd trampoline is more than 2 GiB away, so the plugin
-  checks the distance right after patching and puts the original bytes back itself if it is out of range.
-- The SDK's own x32 restore copies 9 bytes too many, so it is never used. The plugin never calls
-  `Detour_Destroy` either: it would unmap the stub under a thread that may be inside the hook. On unload the
-  detours stay installed as pass-through and only injection is turned off.
-- If a function already starts with `jmp rel32` (another hook), the SDK follows it and hooks the destination.
-  It computes that destination wrongly for backward jumps, so the plugin refuses those.
+- The plugin uses the SDK's x64 detour (absolute jump, no distance limit) when the first 14 bytes can be moved as
+  they are. Otherwise it uses its own "near" hook (`prologue_plan.cpp`): a page is allocated close to the function,
+  the first instructions are moved there with their relative distances re-aimed, and a 5-byte jump is written over
+  the function. The SDK's x32 mode is not used, because it cuts its jump offset off silently when its trampoline is
+  more than 2 GiB away.
+- The plugin never calls `Detour_Destroy`: it would unmap the stub under a thread that may be inside the hook. On
+  unload the hooks stay installed as pass-through and only injection is turned off.
 - No C++ runtime library is used: no `std::string`, `std::vector`, `std::mutex`, heap, exceptions or global
   constructors. The final import list is shown above: libc and libm names plus kernel, user service and pad symbols
   (the detour code is linked in statically and brings `malloc` and the mmap calls).
@@ -192,18 +225,25 @@ already initializes libSceMove or holds a slot, and whether the initial user is 
 
 ## Tracked device: how it works and what is unverified
 
-The plugin hooks `sceVrTrackerGetResult` in `libSceVrTracker.sprx`. When the game
-asks about the DualShock, the plugin registers the right Move with the tracker (device type 2), asks for its result,
-checks it, and copies its connected flag, timestamps, status, qualities, motion and pose over the DualShock's answer.
-The handle, LED colour and camera data are left alone (when the DualShock call itself fails in DualShock-off mode,
-those come from the Move too). `sceVrTrackerUpdateMotionSensorData` and `sceVrTrackerCpuProcess` are
-mirrored for the Move.
+The plugin's own thread registers the right Move with the tracker (`sceVrTrackerRegisterDevice`, device type 2),
+retrying until the tracker is up and offering it again if the game restarts the tracker. It hooks
+`sceVrTrackerGetResult` in `libSceVrTracker.sprx`: when the game asks about the DualShock (its pad handle, or any
+other tracked controller once the headset has been told apart), the plugin asks for the Move's result, checks it, and
+copies its connected flag, timestamps, status, qualities, motion and pose over the DualShock's answer. The handle, LED
+colour and camera data are left alone (when the DualShock call itself fails in DualShock-off mode, those come from the
+Move too). `sceVrTrackerUpdateMotionSensorData` and `sceVrTrackerCpuProcess` are mirrored for the Move; if the game
+stops making them for the DualShock, the headset's calls set the pace.
+
+Spheres: the plugin sets both white with `sceMoveSetLightSphere`. After registration it leaves the right one to the
+tracker; if the tracker reports the Move as unseen for 5 seconds, the plugin sets the colour number the tracker
+reports (0 blue, 1 red, 2 cyan, 3 magenta, 4 yellow; the shades are an untested choice).
 
 The struct layouts and constants are the shadPS4 emulator's declarations (`vr_tracker.h`), which are reverse
 engineered and not measured on a console. Every call is size-checked and anything unexpected leaves the DualShock
 tracked and writes a `tracker:` line to the log. Unverified: whether these functions can be hooked safely on this
-firmware, whether the tracker accepts a Move the game never set up, whether the DualShock's tracker handle equals
-its pad handle, and which way the Move's pose points (`Config::trackingPitchOffsetDeg` tilts it).
+firmware, whether the tracker accepts a Move the game never set up, whether it lights the sphere itself, whether the
+DualShock's tracker handle equals its pad handle, whether the camera follows the Move once registered, and which way
+the Move's pose points (`Config::trackingPitchOffsetDeg` tilts it).
 
 The same Move's accelerometer, gyroscope and fused orientation are written into the pad data's motion fields, in
 case a gesture reads those instead of the tracker.
@@ -252,8 +292,8 @@ motion. The PS Move has no PS button in the data libSceMove reports.
     cmake -S . -B build -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK
     cmake --build build && ./build/hm_tests
 
-Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 153
-instead of 174.
+Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 167
+instead of 190.
 
 ## Pad layout provenance
 

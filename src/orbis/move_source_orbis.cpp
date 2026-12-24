@@ -37,6 +37,8 @@ using TermFn = std::int32_t (*)();
 using OpenFn = std::int32_t (*)(std::int32_t userId, std::int32_t deviceType, std::int32_t deviceIndex);
 using CloseFn = std::int32_t (*)(std::int32_t handle);
 using ReadLatestFn = std::int32_t (*)(std::int32_t handle, MoveData* out);
+// shadPS4 move.cpp declares it (handle, u8 red, u8 green, u8 blue).
+using SetSphereFn = std::int32_t (*)(std::int32_t handle, std::uint8_t r, std::uint8_t g, std::uint8_t b);
 
 struct MoveApi {
     InitFn init = nullptr;
@@ -44,6 +46,7 @@ struct MoveApi {
     OpenFn open = nullptr;
     CloseFn close = nullptr;
     ReadLatestFn readLatest = nullptr;
+    SetSphereFn setSphere = nullptr;  // optional: without it the spheres are left alone
 };
 
 constexpr std::int32_t kStandardDevice = 0;  // the only device type the source lists
@@ -105,6 +108,17 @@ public:
     std::int32_t DeviceHandle(std::size_t slot) const override {
         if (slot >= kSlotCount) return -1;
         return published_[slot].load(std::memory_order_acquire) - 1;  // stored +1 so zero-initialized means none
+    }
+
+    std::int32_t SetSphere(std::size_t slot, std::uint8_t r, std::uint8_t g, std::uint8_t b) override {
+        const std::int32_t handle = DeviceHandle(slot);  // published only after the library is loaded
+        if (handle < 0 || api_.setSphere == nullptr) return -1;
+        const std::int32_t ret = api_.setSphere(handle, r, g, b);
+        if (ret != lastSphere_[slot]) {
+            lastSphere_[slot] = ret;
+            hm::Logf("Move slot %zu: set sphere colour returned 0x%x", slot, static_cast<unsigned>(ret));
+        }
+        return ret;
     }
 
     bool Start() override {
@@ -234,6 +248,7 @@ private:
                         Resolve(module, "sceMoveOpen", api.open) && Resolve(module, "sceMoveClose", api.close) &&
                         Resolve(module, "sceMoveReadStateLatest", api.readLatest);
         if (!ok) return false;
+        (void)Resolve(module, "sceMoveSetLightSphere", api.setSphere);
         api_ = api;  // published only once every export resolved
         hm::Logf("libSceMove loaded (module %d)", static_cast<int>(module));
         return true;
@@ -295,6 +310,7 @@ private:
     bool started_ = false;
     bool ownsInit_ = false;
     std::array<Slot, kSlotCount> slots_{};
+    std::array<std::int32_t, kSlotCount> lastSphere_{-1, -1};  // used only by the thread that sets the spheres
     std::array<std::atomic<std::int32_t>, kSlotCount> published_{};
 };
 

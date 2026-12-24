@@ -48,8 +48,8 @@ struct HookSlot {
 };
 
 // Constant-initialized: no global constructor has to run for these.
-HookSlot g_readState = {{{}, "scePadReadState", 2, false, {0}}, {false}};
-HookSlot g_read = {{{}, "scePadRead", 3, false, {0}}, {false}};
+HookSlot g_readState = {{{}, "scePadReadState", 2, false, {0}, {0}}, {false}};
+HookSlot g_read = {{{}, "scePadRead", 3, false, {0}, {0}}, {false}};
 std::atomic<std::int32_t> g_padHandle{-1};  // the handle of the last pad read that was connected
 
 std::atomic<Runtime*> g_runtime{nullptr};
@@ -79,13 +79,13 @@ using ReadTargetFn = std::int32_t (*)(std::int32_t, PadData*, std::int32_t, std:
 std::int32_t OriginalReadState(std::int32_t handle, PadData* data) {
     const std::uint64_t target = g_readState.code.forwardTarget.load(std::memory_order_acquire);
     if (target != 0) return reinterpret_cast<ReadStateTargetFn>(target)(handle, data, 0);
-    return Detour_Stub(&g_readState.code.detour, ReadStateFn, handle, data);
+    return reinterpret_cast<ReadStateFn>(OriginalAddress(g_readState.code))(handle, data);
 }
 
 std::int32_t OriginalRead(std::int32_t handle, PadData* data, std::int32_t count) {
     const std::uint64_t target = g_read.code.forwardTarget.load(std::memory_order_acquire);
     if (target != 0) return reinterpret_cast<ReadTargetFn>(target)(handle, data, count, 0);
-    return Detour_Stub(&g_read.code.detour, ReadFn, handle, data, count);
+    return reinterpret_cast<ReadFn>(OriginalAddress(g_read.code))(handle, data, count);
 }
 
 void NoteFirstCall(HookSlot& slot, std::int32_t handle, std::int32_t result, const PadData* data) {

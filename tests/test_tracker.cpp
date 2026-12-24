@@ -122,3 +122,28 @@ TEST(tracker_head_yaw_comes_from_the_head_then_the_eye) {
     CHECK(ReadHeadYaw(r.data(), yaw));
     CHECK_NEAR(yaw, 0.0, 1e-4);
 }
+
+TEST(tracker_classifies_results_read_into_a_zeroed_buffer) {
+    CHECK(ClassifyResult(Result{}.data()) == ResultKind::Unknown);
+    CHECK(ClassifyResult(Tracking(33).data()) == ResultKind::Controller);
+    Result head = Tracking(2);
+    PutF(head, kResultPose + 3 * kPoseSize + 28, 1.0f);
+    CHECK(ClassifyResult(head.data()) == ResultKind::Headset);
+    WriteU32(head.data(), kResultStatus, 2);  // a headset that is momentarily not tracked is still the headset
+    CHECK(ClassifyResult(head.data()) == ResultKind::Headset);
+    Result lost = Tracking(33);
+    WriteU32(lost.data(), kResultStatus, 2);
+    CHECK(ClassifyResult(lost.data()) == ResultKind::Unknown);
+    Result noPose = Tracking(33);
+    PutF(noPose, kResultPose + 28, 0.0f);
+    CHECK(ClassifyResult(noPose.data()) == ResultKind::Unknown);
+}
+
+TEST(tracker_accepts_parameter_sizes_near_the_declared_ones) {
+    CHECK(PlausibleParamSize(kGetResultParamSize));
+    CHECK(PlausibleParamSize(kUpdateSensorParamSize));
+    CHECK(PlausibleParamSize(kMinParamBytes) && PlausibleParamSize(kMaxParamBytes));
+    CHECK(!PlausibleParamSize(0));
+    CHECK(!PlausibleParamSize(kMinParamBytes - 1));
+    CHECK(!PlausibleParamSize(kMaxParamBytes + 1));
+}

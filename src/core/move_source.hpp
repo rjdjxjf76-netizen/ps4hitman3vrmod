@@ -25,6 +25,11 @@ public:
     virtual void Stop() = 0;
     // The open device handle of slot 0 or 1 (-1 = none). Safe to call from any thread.
     [[nodiscard]] virtual std::int32_t DeviceHandle(std::size_t /*slot*/) const { return -1; }
+    // Sets the sphere colour of slot 0 or 1. 0 = done, 1 = no controller there, anything else = not possible.
+    // Safe to call from a thread other than the polling one.
+    virtual std::int32_t SetSphere(std::size_t /*slot*/, std::uint8_t /*r*/, std::uint8_t /*g*/, std::uint8_t /*b*/) {
+        return -1;
+    }
 
 protected:
     MoveSource() = default;
