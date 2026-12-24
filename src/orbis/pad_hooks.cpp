@@ -59,6 +59,13 @@ std::atomic<bool> g_notifiedPadRead{false};      // popup [6]
 std::atomic<bool> g_notifiedInputApplied{false};  // popup [11]
 std::atomic<bool> g_notifiedIntercepted{false};
 std::atomic<std::int32_t> g_loggedDisconnected{0};
+std::atomic<bool> g_standingIn{false};
+std::atomic<bool> g_loggedStandIn{false};
+std::atomic<std::int32_t> g_standInReads{0};
+std::atomic<std::int32_t> g_lastReadError{0};
+std::atomic<std::int32_t> g_loggedReadErrors{0};
+// An empty second pad handle can be read before the real one at start-up, so the popup waits until it lasts.
+constexpr std::int32_t kStandInNoticeReads = 120;
 
 constexpr hm::PadBitTable kBits = MakePadBitTable();
 constexpr hm::StickPolicy kPolicy{};
@@ -98,15 +105,32 @@ void Inject(std::int32_t handle, PadData* entries, std::int32_t count) {
     Runtime* const runtime = g_runtime.load(std::memory_order_acquire);
     if (runtime == nullptr || entries == nullptr || count <= 0) return;
     if (count > kMaxEntries) count = kMaxEntries;
-    if (entries[0].connected != 0) g_padHandle.store(handle, std::memory_order_relaxed);
-
-    const auto overlay = runtime->OverlayFor(handle, entries[0].connected != 0, NowMicroseconds());
+    const bool real = entries[0].connected != 0;
+    const auto overlay = runtime->OverlayFor(handle, real, NowMicroseconds());
+    if (real) {
+        g_padHandle.store(handle, std::memory_order_relaxed);
+        if (overlay) {
+            g_standingIn.store(false, std::memory_order_relaxed);
+            g_standInReads.store(0, std::memory_order_relaxed);
+        }
+    }
     if (!overlay) {
-        if (entries[0].connected == 0 && g_loggedDisconnected.fetch_add(1) < 3) {
-            hm::Logf("pad handle %d reads as not connected: Move input is only added to a connected pad",
-                     static_cast<int>(handle));
+        if (!real && g_loggedDisconnected.fetch_add(1) < 3) {
+            hm::Logf("pad handle %d reads as not connected and no Move is reporting", static_cast<int>(handle));
         }
         return;
+    }
+    if (!real) {
+        const std::uint64_t stamp = NowMicroseconds();
+        for (std::int32_t i = 0; i < count; ++i) MakeNeutralPad(entries[i], stamp);
+        g_padHandle.store(handle, std::memory_order_relaxed);
+        g_standingIn.store(true, std::memory_order_relaxed);
+        if (!g_loggedStandIn.exchange(true)) {
+            hm::Logf("pad handle %d is not connected: the Moves stand in for it", static_cast<int>(handle));
+        }
+        if (g_standInReads.fetch_add(1) == kStandInNoticeReads) {
+            Notify("hitman3_move [16]: DualShock is off, the Moves are standing in");
+        }
     }
 
     if (!g_loggedFirstOverlay.exchange(true)) hm::Logf("first overlay applied (handle %d)", static_cast<int>(handle));
@@ -118,7 +142,9 @@ void Inject(std::int32_t handle, PadData* entries, std::int32_t count) {
     const hm::WalkDirection direction = runtime->config().walkDirection;
     float yaw = 0.0f;
     if (direction != hm::WalkDirection::Game && RelativeHeadYaw(now, yaw)) {
-        hm::SteerWalk(steered, direction == hm::WalkDirection::HeadMirrored ? -yaw : yaw);
+        const float heading = direction == hm::WalkDirection::HeadMirrored ? -yaw : yaw;
+        hm::SteerWalk(steered, heading);
+        hm::TurnWithHead(steered, heading);
     }
 
     const bool hasInput = hm::HasInput(steered);
@@ -147,10 +173,17 @@ void Inject(std::int32_t handle, PadData* entries, std::int32_t count) {
     }
 }
 
+// A failing read cannot be stood in for without knowing what the game expects, so record the real code.
+void NoteReadError(std::int32_t handle, std::int32_t result) {
+    if (result >= 0 || g_lastReadError.exchange(result) == result || g_loggedReadErrors.fetch_add(1) >= 8) return;
+    hm::Logf("pad read on handle %d failed: 0x%x", static_cast<int>(handle), static_cast<unsigned>(result));
+}
+
 std::int32_t ReadStateHook(std::int32_t handle, PadData* data) {
     const std::int32_t result = OriginalReadState(handle, data);
     NoteFirstCall(g_readState, handle, result, data);
     if (result == 0) Inject(handle, data, 1);
+    else NoteReadError(handle, result);
     return result;
 }
 
@@ -158,6 +191,7 @@ std::int32_t ReadHook(std::int32_t handle, PadData* data, std::int32_t count) {
     const std::int32_t result = OriginalRead(handle, data, count);
     NoteFirstCall(g_read, handle, result, data);
     if (result > 0) Inject(handle, data, result);
+    else NoteReadError(handle, result);
     return result;
 }
 
@@ -181,5 +215,7 @@ int InstallPadHooks(Runtime* runtime) {
 void DeactivatePadHooks() { g_runtime.store(nullptr, std::memory_order_release); }
 
 std::int32_t CurrentPadHandle() { return g_padHandle.load(std::memory_order_relaxed); }
+
+bool StandingInForPad() { return g_standingIn.load(std::memory_order_relaxed); }
 
 }  // namespace hm::orbis

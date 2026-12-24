@@ -149,11 +149,13 @@ std::int32_t GetResultHook(const void* param, void* result) {
         }
         return ret;
     }
-    if (ret != 0 || pad < 0) return ret;
+    if (pad < 0) return ret;
     if (handle != pad) {
-        if (g_options.observeHead) NoteHead(handle, static_cast<const std::uint8_t*>(result));
+        if (ret == 0 && g_options.observeHead) NoteHead(handle, static_cast<const std::uint8_t*>(result));
         return ret;
     }
+    // A switched-off DualShock may make the library refuse the question; the Move can still answer it.
+    if (ret != 0 && !StandingInForPad()) return ret;
     if (!g_options.substitutePose || handle == g_headsetHandle.load()) return ret;
 
     const std::int32_t move = g_options.source->DeviceHandle(g_options.moveSlot);
@@ -165,7 +167,7 @@ std::int32_t GetResultHook(const void* param, void* result) {
 
     // Make sure this handle is not the headset's (the two handle numbers come from different libraries). The
     // DualShock itself may well be out of the camera's sight while the Moves are in use, so that must not matter.
-    if (g_padClass.load() != handle) {
+    if (ret == 0 && g_padClass.load() != handle) {
         std::memset(other, 0, sizeof(other));
         if (CallGetResult(query, other) != 0) return ret;
         if (hm::vrt::LooksLikeHeadset(other)) {
@@ -189,14 +191,23 @@ std::int32_t GetResultHook(const void* param, void* result) {
     const hm::vrt::PoseCheck check = hm::vrt::SubstitutePose(other, move, static_cast<std::uint8_t*>(result),
                                                              g_options.pitchOffsetDeg);
     NoteMoveState(static_cast<std::int32_t>(check));
+    const bool answered = check == hm::vrt::PoseCheck::Ok;
     if (check == hm::vrt::PoseCheck::Ok) {
         g_followingUs.store(NowMicroseconds(), std::memory_order_release);
+        if (ret != 0) {  // the failed call left the buffer unfilled: hand over the rest of the Move's answer too
+            auto* const out = static_cast<std::uint8_t*>(result);
+            std::memcpy(out + hm::vrt::kResultLedColor, other + hm::vrt::kResultLedColor,
+                        hm::vrt::kResultStatus - hm::vrt::kResultLedColor);
+            std::memcpy(out + hm::vrt::kResultMotionEnd, other + hm::vrt::kResultMotionEnd,
+                        hm::vrt::kResultPose - hm::vrt::kResultMotionEnd);
+            hm::vrt::WriteU32(result, hm::vrt::kResultHandle, static_cast<std::uint32_t>(handle));
+        }
         if (!g_saidFollowing.exchange(true)) Notify("hitman3_move [14]: the game is now tracking the Move");
     } else if (check == hm::vrt::PoseCheck::NotTracking && g_unseenCalls.fetch_add(1) == 600 &&
                !g_saidFollowing.load() && !g_saidUnseen.exchange(true)) {
         Notify("hitman3_move: the camera is not tracking the Move. Is its sphere lit and in view?");
     }
-    return ret;
+    return answered ? 0 : ret;
 }
 
 // Whatever per-frame work the game asks for on the DualShock, ask for on the Move too.

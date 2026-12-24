@@ -7,14 +7,17 @@ game sees, and hands the game's VR tracker the right Move's pose in place of the
   fast swing is a fast run. It drives the left stick.
 - **Tracked device.** The game asks the tracker about the DualShock and gets the right Move's pose (untested).
 - **Head steering.** Swinging walks toward where the headset looks (untested).
-- **Weapons, menus, turning.** Left Move buttons are the D-pad (Square / Circle change weapons) and the turns.
-- **Buttons.** Move buttons become pad buttons, and the T button becomes an analog trigger.
+- **Look-and-run turning.** Look off to one side while swinging and the body turns that way (untested).
+- **Weapons and menus.** Left Move buttons are the D-pad (Square / Circle change weapons).
+- **Buttons.** Move buttons become pad buttons. The right T is a hair trigger for R2: a light squeeze is a full pull.
+- **DualShock off.** While the pad reads as not connected, the Moves are presented as the pad (untested).
+- **No settings file.** Everything is built in; the only file you edit is GoldHEN's `plugins.ini`.
 
 ## Status, plainly
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, INI parser, runtime | Built and tested on the host. 196 tests pass with the SDK, 175 without (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): swing, fusion, aim, button mapping, runtime | Built and tested on the host. 174 tests pass with the SDK, 153 without (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
@@ -28,21 +31,16 @@ Each Move's gyroscope rate (its magnitude, so the way the sensor is mounted does
 envelope follower: quick to rise, slow to fall, so the stick does not stutter at the end of each swing. The
 envelope becomes the forward deflection:
 
-    forward = clamp((envelope - swing_min_rad_s) / (swing_full_rad_s - swing_min_rad_s), 0, 1) ^ swing_curve
+    forward = clamp((envelope - minRadPerSec) / (fullRadPerSec - minRadPerSec), 0, 1) ^ curveExponent
 
 Both Moves count by default (mean of the hands that are connected): both arms swinging is full speed, one arm is
-about half, one connected Move uses that hand alone. If you hold the gun with one hand and only swing the other,
-set `swing_combine = max`. With head steering the walk sets both left stick axes; with `walk_direction = game` it only
-raises the forward axis. A harder real push on the DualShock always wins. A snapshot that stops changing for 250 ms counts as
+about half, one connected Move uses that hand alone. With a headset heading the walk sets both left stick axes;
+without one it only raises the forward axis. A harder real push on the DualShock always wins. A snapshot that stops changing for 250 ms counts as
 "no controller", so a Move that drops out mid-swing does not keep you running.
 
 **Every number is an uncalibrated estimate** (a rough pendulum guess: about 2.5 rad/s for a lazy swing, about
-8 rad/s for a hard one), not a measurement of a real controller. Tune it in the INI:
-
-1. Set `swing_debug = on`, start the game, swing your arms the way you want to walk, then run.
-2. Read the `swing: peak |w| ... envelope ... forward ...` lines in `/data/GoldHEN/hitman3_move.log`.
-3. Put `swing_min_rad_s` a little below the envelope of your slowest walking swing, and `swing_full_rad_s` at the
-   envelope of your hardest run. No rebuild needed.
+8 rad/s for a hard one), not a measurement of a real controller. They live in `SwingSettings` in
+`src/core/swing.hpp`; `debugLog` there logs the live `|w|`, envelope and forward values for tuning.
 
 Assumed, not checked in the game: the left stick's forward axis is how Hitman 3 VR moves you, and the DualShock
 stick Y byte is 0 at the top. If forward and back are swapped, flip `StickPolicy::invertY` in
@@ -53,7 +51,7 @@ stick Y byte is 0 at the top. If forward and back are swapped, flip `StickPolicy
 `.github/workflows/build.yml` builds the `.prx` on GitHub's servers. Put the project in a GitHub repository (push it,
 or use "Run workflow" on the Actions tab). It downloads the same OpenOrbis toolchain release and builds the SDK
 library the way GoldHEN's own CI does, builds the plugin, runs the host tests, and publishes a Release holding
-`hitman3_move.prx` and the sample INI (repository page, Releases, newest `build-N`). The same files are also an
+`hitman3_move.prx` (repository page, Releases, newest `build-N`). The same files are also an
 Actions artifact named `hitman3_move`.
 
 This workflow has run: the toolchain download, the SDK build, the plugin build and the host tests all passed
@@ -79,25 +77,22 @@ Install: ONE file. Copy `hitman3_move.prx` to `/data/GoldHEN/plugins/` and add t
     [default]
     /data/GoldHEN/plugins/hitman3_move.prx=1
 
-`config/hitman3_move.ini` (to `/data/GoldHEN/hitman3_move.ini`) is optional: without it the plugin runs on the
-defaults written in that file. GoldHEN 2.3 or newer with plugin loading enabled in the GoldHEN menu.
+There is no settings file for the plugin. Every setting is a default in `src/core/config.hpp`, `swing.hpp` and
+`move_pad_map.cpp`, and an old `/data/GoldHEN/hitman3_move.ini` is not read. GoldHEN 2.3 or newer with plugin loading
+enabled in the GoldHEN menu.
 
 ## What it does at start-up, and when it does the real work
 
 `plugin_load` runs while the game is still booting, so it does almost nothing: one popup (`plugin_load reached`),
 start one background thread, a second popup (`loaded, idle until VR`). The thread then:
 
-1. waits about 5 seconds, then reads the INI (if there is one);
-2. waits for the activation trigger, `activate` in `[general]`. The default `vr` waits until the game has loaded a
-   PSVR library (`sceSysmoduleIsLoaded` for `libSceHmd`), then waits `activate_delay_s` (10) more seconds. Whether
-   Hitman 3 loads that library only when VR starts is NOT verified; the log shows the return code each time it
-   changes. If no
-such module shows up within `activate_fallback_s` (45) seconds of reading the INI, it starts anyway (0 turns that
-   off). `delay` starts a fixed time after load, `now` starts right after step 1;
-3. only then loads libScePad, installs the two pad hooks, waits `move_start_delay_ms` (3000) and starts the Move
-   library (`sceMoveInit`, opens slots 0 and 1). The Move start is retried up to 3 times, 5 s apart;
-4. with `tracking = move` or head steering, waits for the game to load `libSceVrTracker` (up to 180 s, then tries
-   anyway) and hooks it.
+1. waits about 5 seconds;
+2. waits until the game has loaded a PSVR library (`sceSysmoduleIsLoaded` for `libSceHmd`), then 10 more seconds.
+   Whether Hitman 3 loads that library only when VR starts is NOT verified; the log shows the return code each time
+   it changes. If no such module shows up within 45 seconds, it starts anyway;
+3. only then loads libScePad, installs the two pad hooks, waits 3 seconds and starts the Move library
+   (`sceMoveInit`, opens slots 0 and 1). The Move start is retried up to 3 times, 5 s apart;
+4. waits for the game to load `libSceVrTracker` (up to 180 s, then tries anyway) and hooks it.
 
 Popups, numbered, in roughly the order they appear (12 to 15 run alongside 6 to 11). The last number you saw is how far it got:
 
@@ -105,7 +100,7 @@ Popups, numbered, in roughly the order they appear (12 to 15 run alongside 6 to 
 |---|---|---|
 | 1 | `plugin_load reached` | GoldHEN loaded the file and called it. |
 | 2 | `loaded, idle until VR` | The start-up thread is running. |
-| 3 | `waiting for VR mode, nothing is installed yet` | INI read, waiting for the trigger. |
+| 3 | `waiting for VR mode, nothing is installed yet` | Waiting for the trigger. |
 | 4 | `VR detected, starting in N s` or `no VR module seen after N s, starting anyway` | The gate opened. |
 | 5 | `N of 2 pad hooks installed, starting Move in N ms` | The hooks are in. |
 | 6 | `the game is reading the pad (fn, handle, connected)` | The game calls a hooked pad function. If this never shows, the game reads the pad some other way. `connected 0` means the pad it reads is not connected. |
@@ -118,6 +113,7 @@ Popups, numbered, in roughly the order they appear (12 to 15 run alongside 6 to 
 | 13 | `Move registered with the tracker` | The tracker accepted the right Move. `the tracker refused the Move (0x...)` means it did not. |
 | 14 | `the game is now tracking the Move` | The game has been given the Move's pose at least once. |
 | 15 | `walking follows the headset` | A headset orientation was read from the tracker. |
+| 16 | `DualShock is off, the Moves are standing in` | The pad has read as not connected for a while and the Moves are being presented as it. |
 
 If 11 shows and the game still ignores the Move, the game is not looking at the data the hook edits. If
 `Move input seen but the system owns the pad` shows instead, the pad is flagged as intercepted by the system.
@@ -129,47 +125,35 @@ because GoldHEN's own loader notes that `fopen` for writing is refused inside a 
 ## First run, in this order
 
 **0. If the game crashes at launch**, tell me the last popup you saw, or that you saw none, and send the log if it
-exists. Without a plugin the game must start: put a `;` in front of the `hitman3_move.prx` line in
-`/data/GoldHEN/plugins.ini` to check that first. The INI switches in `[general]` narrow it down further:
-
-| Setting | What is active | If it still crashes |
-|---|---|---|
-| `enabled = off` | Only the plugin file, its thread, reading the INI. | The `.prx` or its thread start is the problem. |
-| `activate = vr`, game not in VR | Plus polling the module list. | Polling the module list is the problem. |
-| `move_enabled = off` | Plus libScePad and the pad hooks, as pass-through. | The pad hook is the problem. |
-| `move_enabled = on` | Plus the Move library. | The Move part is the problem; try a larger `move_start_delay_ms`. |
-| `tracking = move` | Plus the VR tracker hooks. | Set `tracking = pad`. |
+exists. Without the plugin the game must start: put a `;` in front of the `hitman3_move.prx` line in
+`/data/GoldHEN/plugins.ini` to check that first.
 
 **1. Check the hook layer.** Start the game and open the log. For each of `scePadReadState` and `scePadRead` you
 should see `<name> at 0x..., first bytes: ...` and then `<name> hooked (x64|x32|forwarder ...)` or `<name> not hooked: <reason>`.
 After the game reads the pad, `first <name> call: ...` appears. Success is at least one `hooked` line and a
-`first ... call` line for the function the game really uses, with the game behaving exactly as before. If a function
-says `not hooked`, send me its `first bytes:` line and the reason.
+`first ... call` line for the function the game really uses. If a function says `not hooked`, send me its
+`first bytes:` line and the reason.
 
-**2. Check the Move reader.** Set `sensor_debug = on`, switch on the Move(s), start the game. The Move lines appear
-about `move_start_delay_ms` after the pad hooks go in. Expected log lines:
+**2. Check the Move reader.** Switch on both Moves and start the game. Expected log lines:
 
 - `libSceMove loaded (module N)`, `Move user id 0x...`, then `Move slot 0 opened (handle N)`.
 - If the load or an export fails, the line names it. `already opened (probably by the game)` means the game holds
   that slot, which this plugin cannot share. `no controller connected` just means that Move is off or not paired yet;
   the slot is retried every two seconds.
-- `sensor slot 0 raw: accel ... G (|a|^2 ...)`. Hold the Move still, sphere forward, buttons up. `|a|^2` should be
-  about 1.0 (that confirms G units). Which axis carries the 1 G tells you the axis map: with the default map the
-  internal up axis is raw Y and should read about +1. If it reads -1, set `accel_sign = -1`. If gravity is on
-  another axis, set `orientation_axes` so internal Y comes from it (example in the INI).
-- Only with `aim = on`: recenter with Select while pointing straight ahead, yaw right about 30 degrees (stick X should go positive),
-  pitch up (stick Y should go up). Fix a wrong axis with `orientation_axes` first, then `invert_pitch`.
 
-Turn `sensor_debug` off afterwards: it writes to the log file from the game's pad thread.
+To check the sensor axes, build with `Config::sensorLog = true`: hold the Move still, sphere forward, buttons up, and
+the logged `|a|^2` should be about 1.0 with the 1 G on raw Y.
 
-**3. Tune the swing** as described above.
+**3. Check the DualShock-off mode.** Start the game with the DualShock on, wait for popups 11, 14 and 15, then switch
+it off (hold PS, or Quick Menu). Popup 16 should show within a few seconds and the Moves should keep working. If the
+game says the controller was disconnected, send the log.
 
 ## Orientation: IMU only
 
 libSceMove reports acceleration and angular velocity but no orientation, so `src/core/fusion.cpp` builds one: a
 Mahony-style filter integrates the gyroscope and lets gravity correct roll and pitch. Yaw has no reference and will
-drift slowly; press Select (default) to recenter. The gyro is integrated at the pad poll rate (one Move read per
-game pad read), so very fast wrist flicks are under-integrated. This orientation is only used with `aim = on`;
+drift slowly. The gyro is integrated at the pad poll rate (one Move read per game pad read), so very fast wrist
+flicks are under-integrated. This orientation is only used when `ControllerProfile::aimEnabled` is set (it is not);
 the tracked pose comes from the PS Camera tracker instead. The swing feature does not use the fusion and works even if the axes are wrong.
 
 ## What the hook layer does (and the SDK behaviors it works around)
@@ -204,44 +188,44 @@ empty `void name();` stubs, so there is no second source. Prototypes used:
 Unverified on a console: every one of the above, the sensor axes, the units (G and rad/s per that source), the
 update rate, the gravity sign, whether a read with no Move paired returns code 1 or an error, whether Hitman 3
 already initializes libSceMove or holds a slot, and whether the initial user is the user who is playing (otherwise
-set `move_user_id`). An already-initialized library is tolerated and then not terminated by this plugin.
+`Config::moveUserId` has to be set). An already-initialized library is tolerated and then not terminated by this plugin.
 
 ## Tracked device: how it works and what is unverified
 
-With `tracking = move` (default) the plugin hooks `sceVrTrackerGetResult` in `libSceVrTracker.sprx`. When the game
+The plugin hooks `sceVrTrackerGetResult` in `libSceVrTracker.sprx`. When the game
 asks about the DualShock, the plugin registers the right Move with the tracker (device type 2), asks for its result,
-checks it, and copies its status, qualities, motion and pose over the DualShock's answer. Handle, timestamps, LED
-colour and camera data are left alone. `sceVrTrackerUpdateMotionSensorData` and `sceVrTrackerCpuProcess` are
+checks it, and copies its connected flag, timestamps, status, qualities, motion and pose over the DualShock's answer.
+The handle, LED colour and camera data are left alone (when the DualShock call itself fails in DualShock-off mode,
+those come from the Move too). `sceVrTrackerUpdateMotionSensorData` and `sceVrTrackerCpuProcess` are
 mirrored for the Move.
 
 The struct layouts and constants are the shadPS4 emulator's declarations (`vr_tracker.h`), which are reverse
 engineered and not measured on a console. Every call is size-checked and anything unexpected leaves the DualShock
 tracked and writes a `tracker:` line to the log. Unverified: whether these functions can be hooked safely on this
 firmware, whether the tracker accepts a Move the game never set up, whether the DualShock's tracker handle equals
-its pad handle, and which way the Move's pose points (`tracking_pitch_offset_deg` tilts it). If the game crashes or
-misbehaves, set `tracking = pad`.
+its pad handle, and which way the Move's pose points (`Config::trackingPitchOffsetDeg` tilts it).
 
 The same Move's accelerometer, gyroscope and fused orientation are written into the pad data's motion fields, in
 case a gesture reads those instead of the tracker.
 
 Head steering reads the head pose quaternion from the tracker results the game asks for, takes its heading, and
-rotates the walking stick by it. "Ahead" starts as the tracker's own forward and is reset by the right Move's Select.
-Unverified: the tracker's axis signs (`walk_direction = head_mirrored` flips left and right) and whether the game
-already steers by head (`walk_direction = game`).
+rotates the walking stick by it. While walking with the head more than 20 degrees off "ahead", the right stick also
+turns the body that way (full deflection from 60 degrees). "Ahead" starts as the tracker's own forward and is reset by
+the right Move's Select. With the game's VR turn option on Snap, expect one snap per look; Smooth follows the head.
+Unverified: the tracker's axis signs, whether the game already steers by head, and the three turn numbers.
 
 Player-model hand or weapon transforms inside the game are not written. The gun and fiber wire move because the game
 already drives them from its tracked controller. That controller is one device, so the left hand has no motion of its
 own. Independent hands would need offsets from this exact game build, which I do not have.
 
-## Default layout
+## Layout
 
-Based on public Hitman 3 control lists, not checked against this build's binding screen; edit the INI. Both Moves are
-needed.
+Based on public Hitman 3 control lists, not checked against this build's binding screen. Both Moves are needed.
 
 | Right Move (slot 0) | Does |
 | --- | --- |
 | Point and move it | the tracked device: hands, gun aim, fiber wire |
-| T | R2 (analog, plus the digital bit at 0.8): shoot, choke. In VR the first pull readies a weapon |
+| T | R2, full pull from a light squeeze (0.25): shoot, choke |
 | Move | L2 |
 | Cross, Circle, Square, Triangle | the same buttons |
 | Start | Options |
@@ -251,25 +235,25 @@ needed.
 | --- | --- |
 | Square / Circle | D-pad left / right: cycle inventory and weapons |
 | Triangle / Cross | D-pad up / down: holster / drop |
-| Select / Start | turn left / right (right stick, `turn_strength`) |
+| Select | R3: crouch |
+| Start | touchpad: notebook |
 | T | R1: pick up, stow at your chest, reload |
 | Move | L1 |
 
-Swinging both Moves walks (slow swing = walk, fast swing = run, stop swinging = stop) toward where the headset looks.
-Crouch (R3) is not on any Move button.
+Swinging both Moves walks (slow swing = walk, fast swing = run, stop swinging = stop) toward where the headset looks,
+and looking off to one side while swinging turns you.
 
-If the hands come out the wrong way round, set `swap_moves = on`. The DualShock keeps working alongside: buttons are
-OR-ed, triggers take the larger value, and a stick only changes when the overlay's value is larger. While the system
-UI is showing, a Move sends no buttons and no motion. The PS Move has no PS button in the data libSceMove reports, so
-there is no `btn.ps`.
+The DualShock keeps working alongside when it is on: buttons are OR-ed, triggers take the larger value, and a stick
+only changes when the overlay's value is larger. While the system UI is showing, a Move sends no buttons and no
+motion. The PS Move has no PS button in the data libSceMove reports.
 
 ## Host tests
 
     cmake -S . -B build -DHM_SANITIZE=ON -DHM_GOLDHEN_SDK=/path/to/GoldHEN_Plugins_SDK
     cmake --build build && ./build/hm_tests
 
-Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 175
-instead of 196.
+Without `HM_GOLDHEN_SDK` the planner tests are skipped (they need the SDK's `HDE64.c`) and the count is 153
+instead of 174.
 
 ## Pad layout provenance
 
@@ -284,7 +268,7 @@ declarations agree on every offset used: OpenOrbis `include/orbis/_types/pad.h` 
   stops when the swing stops); the fusion against synthetic rotations (convergence, bounded gyro-bias error, gap and
   garbage handling); axis remapping for proper and improper maps, including the axial-vector sign; the Move data
   translation, stale-data guard and implausible-value guard; the whole chain from raw Move data to the overlay;
-  stick merging; INI parsing; the hook planner against the real HDE64 on hand-assembled prologues; syntax of the
+  stick merging; the hook planner against the real HDE64 on hand-assembled prologues; syntax of the
   PS4 layer against real headers; the import list of the compiled objects.
 - Synthetic means synthetic: the swing tests feed a made-up `|sin|` signal. They prove the filter does what it says,
   not that a real arm produces those numbers.

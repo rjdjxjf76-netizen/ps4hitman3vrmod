@@ -19,4 +19,7 @@ void DeactivatePadHooks();
 // The pad handle the game last read as connected, or -1. The VR tracker knows the DualShock by this handle.
 [[nodiscard]] std::int32_t CurrentPadHandle();
 
+// true while the DualShock reads as not connected and the Moves are being presented as the pad in its place.
+[[nodiscard]] bool StandingInForPad();
+
 }  // namespace hm::orbis

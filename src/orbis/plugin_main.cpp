@@ -4,7 +4,7 @@
 // every function in this file and every hook stub stays mapped for the life of the process.
 //
 // Start-up policy: plugin_load runs while the game is still booting, so it does almost nothing: one notification
-// and one background thread. The thread waits a fixed grace period, reads the INI, then waits for the activation
+// and one background thread. The thread waits a fixed grace period, then waits for the activation
 // trigger (by default: the game has loaded a PSVR library) and only then loads libScePad, installs the pad hooks
 // and starts the Move source. That keeps everything risky away from game boot.
 //
@@ -21,12 +21,11 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
-#include <string_view>
 
 #include "Syscall.h"
 
 #include "activation.hpp"
-#include "ini_config.hpp"
+#include "config.hpp"
 #include "log.hpp"
 #include "move_source_orbis.hpp"
 #include "notify.hpp"
@@ -91,7 +90,6 @@ std::atomic<int> g_state{kNotLoaded};
 std::atomic<bool> g_shutdown{false};
 alignas(hm::Runtime) unsigned char g_runtimeStorage[sizeof(hm::Runtime)];
 std::atomic<hm::Runtime*> g_runtime{nullptr};
-char g_configText[16 * 1024];
 
 void LogLine(const char* line) { hm::orbis::AppendLogLine(line); }
 
@@ -162,21 +160,6 @@ void EnsurePadLibraryLoaded() {
     int id = 0;
     const int ret = sys_dynlib_load_prx(path, &id);
     hm::Logf("libScePad load: ret=0x%x id=%d", static_cast<unsigned>(ret), id);
-}
-
-hm::Config LoadConfig() {
-    std::size_t length = 0;
-    if (!hm::orbis::ReadTextFile(hm::orbis::kConfigPath, g_configText, sizeof(g_configText), length)) {
-        hm::Logf("no readable config at %s (missing, unreadable or over %zu bytes), using defaults",
-                 hm::orbis::kConfigPath, sizeof(g_configText) - 1);
-        return hm::Config{};
-    }
-    const hm::ParseResult parsed = hm::ParseConfig(std::string_view(g_configText, length));
-    for (std::size_t i = 0; i < parsed.warningCount; ++i) {
-        hm::Logf("config line %d: %s", parsed.warnings[i].line, parsed.warnings[i].text);
-    }
-    if (parsed.warningsDropped != 0) hm::Logf("config: %zu more problems not shown", parsed.warningsDropped);
-    return parsed.config;
 }
 
 // Waits for the activation trigger. false = shutdown requested.
@@ -300,12 +283,9 @@ void* StartupMain(void* /*unused*/) {
         hm::SetLogSink(&LogLine);
         hm::Logf("hitman3_move 1.00: start-up thread running");
 
-        const hm::Config config = LoadConfig();
+        const hm::Config config{};  // built in: no settings file is read
         hm::orbis::SetNotificationsEnabled(config.notifications);
-        if (!config.enabled) {
-            hm::Logf("disabled in config (enabled = off): nothing installed");
-            hm::orbis::Notify("hitman3_move: disabled in the INI (enabled = off), nothing installed");
-        } else if (WaitForActivation(config)) {
+        if (WaitForActivation(config)) {
             ActivatePlugin(config);
         }
     }

@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <optional>
 
-#include "ini_config.hpp"
+#include "config.hpp"
 #include "move_pad_map.hpp"
 #include "move_source.hpp"
 #include "spinlock.hpp"
@@ -52,6 +52,7 @@ private:
     bool sourceStarted_ = false;
     std::array<ControllerRuntime, 2> controllers_{};
     std::optional<std::int32_t> trackedHandle_;
+    bool trackedConnected_ = false;  // the tracked handle has been seen connected
     std::optional<std::uint64_t> lastPollUs_;
     std::optional<PadOverlay> lastOverlay_;
 

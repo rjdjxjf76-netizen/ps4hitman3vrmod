@@ -62,6 +62,7 @@ PoseCheck SubstitutePose(const std::uint8_t* moveResult, std::int32_t moveHandle
     }
     if (!IsUnitQuat(q, 0.1f)) return PoseCheck::BadPose;
 
+    std::memcpy(gameResult + kResultConnected, moveResult + kResultConnected, kResultLedColor - kResultConnected);
     std::memcpy(gameResult + kResultStatus, moveResult + kResultStatus, kResultMotionEnd - kResultStatus);
     std::memcpy(gameResult + kResultPose, moveResult + kResultPose, kPoseSize);
 

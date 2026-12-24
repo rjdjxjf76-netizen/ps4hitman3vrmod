@@ -54,8 +54,9 @@ TEST(tracker_substitutes_the_move_pose_and_motion_only) {
     CHECK(GetF(game, 64) == 0.5f);
     CHECK(GetF(game, kResultPose + 8) == 1.5f);
     CHECK(GetF(game, kResultPose + 28) == 1.0f);
-    // untouched: connected/timestamps/LED (4..52), camera orientation (112..128), everything after the pose
-    CHECK(std::memcmp(game.data() + 4, before.data() + 4, 48) == 0);
+    // connected and timestamps come from the Move; untouched: LED colour, camera orientation (112..128), everything after the pose
+    CHECK(std::memcmp(game.data() + kResultConnected, move.data() + kResultConnected, 44) == 0);
+    CHECK(std::memcmp(game.data() + kResultLedColor, before.data() + kResultLedColor, 4) == 0);
     CHECK(std::memcmp(game.data() + 112, before.data() + 112, 16) == 0);
     CHECK(std::memcmp(game.data() + 192, before.data() + 192, kResultSize - 192) == 0);
 }

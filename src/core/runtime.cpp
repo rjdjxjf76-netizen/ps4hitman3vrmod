@@ -35,6 +35,7 @@ bool Runtime::Start() {
     sourceStarted_ = true;
     controllers_ = {};
     trackedHandle_.reset();
+    trackedConnected_ = false;
     lastPollUs_.reset();
     lastOverlay_.reset();
     debugPeakOmega_ = 0.0f;
@@ -56,17 +57,21 @@ std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padCo
 
     SpinGuard guard(lock_);
     if (!active_.load(std::memory_order_acquire)) return std::nullopt;
-    if (!padConnected) return std::nullopt;
-
-    if (!config_.injectAllHandles) {
-        if (!trackedHandle_) trackedHandle_ = padHandle;
-        else if (*trackedHandle_ != padHandle) return std::nullopt;
+    // A pad that reads as not connected still gets an overlay while a Move is reporting, so that the Moves can be
+    // used with the DualShock switched off. A connected pad always wins over such a stand-in.
+    if (!config_.injectAllHandles && trackedHandle_ && *trackedHandle_ != padHandle) {
+        if (!padConnected || trackedConnected_) return std::nullopt;
+        trackedHandle_.reset();
+        lastOverlay_.reset();
     }
 
     float dt = 0.0f;
     if (lastPollUs_ && nowUs > *lastPollUs_) {
         const std::uint64_t delta = nowUs - *lastPollUs_;
-        if (delta < kMinPollIntervalUs && lastOverlay_) return lastOverlay_;
+        if (delta < kMinPollIntervalUs && lastOverlay_) {
+            if (!padConnected && !lastOverlay_->moveConnected) return std::nullopt;
+            return lastOverlay_;
+        }
         dt = static_cast<float>(static_cast<double>(delta) * 1e-6);
     }
     lastPollUs_ = nowUs;
@@ -106,6 +111,11 @@ std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padCo
 
         combined = Combine(combined, BuildOverlay(s, config_.profiles[i], rt, dt));
     }
+
+    combined.moveConnected = samples[0].connected || samples[1].connected;
+    if (!padConnected && !combined.moveConnected) return std::nullopt;
+    if (!trackedHandle_) trackedHandle_ = padHandle;
+    if (padConnected) trackedConnected_ = true;
 
     // The tracked controller is the primary Move, so its motion sensors stand in for the pad's too.
     const MoveSample& primary = samples[0];

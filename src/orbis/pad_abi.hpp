@@ -62,6 +62,18 @@ static_assert(offsetof(PadData, timestamp) == 80);
 static_assert(offsetof(PadData, reserved2) == 88);
 static_assert(sizeof(PadData) == 120);
 
+// What an untouched, connected DualShock lying flat reads as. Used to stand in for one that is switched off.
+inline void MakeNeutralPad(PadData& pad, std::uint64_t timestamp) {
+    pad = PadData{};
+    pad.leftStick = PadStick{128, 128};
+    pad.rightStick = PadStick{128, 128};
+    pad.orientation[3] = 1.0f;
+    pad.acceleration[1] = 1.0f;
+    pad.connected = 1;
+    pad.timestamp = timestamp;
+    pad.reserved2[16] = 1;  // offset 104: connection count (OpenOrbis OrbisPadData::count)
+}
+
 static_assert(hm::PadDataLike<PadData>, "PadData must satisfy the ApplyOverlay concept");
 static_assert(hm::PadMotionLike<PadData>, "PadData must expose the motion sensor fields");
 

@@ -123,12 +123,12 @@ public:
             std::int32_t id = -1;
             const std::int32_t ret = sceUserServiceGetInitialUser(&id);
             if (ret < 0 || id < 0) {
-                hm::Logf("cannot get the initial user (0x%x); set move_user_id in the INI", static_cast<unsigned>(ret));
+                hm::Logf("cannot get the initial user (0x%x); Config::moveUserId has to be set", static_cast<unsigned>(ret));
                 return false;
             }
             userId_ = id;
         }
-        hm::Logf("Move user id 0x%x%s", static_cast<unsigned>(userId_), options_.userId >= 0 ? " (from the INI)" : "");
+        hm::Logf("Move user id 0x%x%s", static_cast<unsigned>(userId_), options_.userId >= 0 ? " (configured)" : "");
 
         const std::int32_t initRet = api_.init();
         if (initRet == moveerr::kOk) {

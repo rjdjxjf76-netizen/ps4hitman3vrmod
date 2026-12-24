@@ -49,6 +49,9 @@ ControllerProfile DefaultPrimaryProfile() {
     SetButton(p, MoveButton::Move, PadAction(PadButton::L2));
     SetButton(p, MoveButton::Select, {ActionKind::Recenter, PadButton::Cross});
     p.trigger = TriggerTarget::R2;
+    // Shooting on the first light squeeze matters more than the game's half-pull aiming aid.
+    p.hairTrigger = true;
+    p.triggerDigitalThreshold = 0.25f;
     // Pointing the Move at things is handled by moving the game's tracked device (see tracker.hpp), so steering the
     // right stick from the pointing direction is off: it would turn the view while you aim.
     p.aimEnabled = false;
@@ -58,13 +61,14 @@ ControllerProfile DefaultPrimaryProfile() {
 ControllerProfile DefaultSecondaryProfile() {
     ControllerProfile p;
     // The right hand already has the face buttons, so the left hand's are the D-pad (Square / Circle cycle the
-    // inventory, which is how weapons are changed) and the turns. The trigger is R1: pick up, stow, reload.
+    // inventory, which is how weapons are changed) and what would otherwise need the DualShock: crouch and the
+    // notebook. Turning is done by looking while running. The trigger is R1: pick up, stow, reload.
     SetButton(p, MoveButton::Square, PadAction(PadButton::Left));
     SetButton(p, MoveButton::Circle, PadAction(PadButton::Right));
     SetButton(p, MoveButton::Triangle, PadAction(PadButton::Up));
     SetButton(p, MoveButton::Cross, PadAction(PadButton::Down));
-    SetButton(p, MoveButton::Select, {ActionKind::TurnLeft, PadButton::Cross});
-    SetButton(p, MoveButton::Start, {ActionKind::TurnRight, PadButton::Cross});
+    SetButton(p, MoveButton::Select, PadAction(PadButton::R3));
+    SetButton(p, MoveButton::Start, PadAction(PadButton::TouchPad));
     SetButton(p, MoveButton::Move, PadAction(PadButton::L1));
     p.trigger = TriggerTarget::R1;
     p.aimEnabled = false;
@@ -110,8 +114,14 @@ PadOverlay BuildOverlay(const MoveSample& m, const ControllerProfile& p, Control
     }
 
     if (p.trigger != TriggerTarget::None) {
-        const float t = std::isfinite(m.trigger) ? std::clamp(m.trigger, 0.0f, 1.0f) : 0.0f;
-        const bool digital = t >= p.triggerDigitalThreshold;
+        float t = std::isfinite(m.trigger) ? std::clamp(m.trigger, 0.0f, 1.0f) : 0.0f;
+        bool digital = t >= p.triggerDigitalThreshold;
+        if (p.hairTrigger) {
+            constexpr float kRelease = 0.6f;  // of the threshold, so a finger resting on it does not fire twice
+            rt.triggerHeld = rt.triggerHeld ? t > p.triggerDigitalThreshold * kRelease : digital;
+            digital = rt.triggerHeld;
+            t = rt.triggerHeld ? 1.0f : 0.0f;
+        }
         if (p.trigger == TriggerTarget::R1) {
             if (digital) o.pressMask |= PadButtonBit(PadButton::R1);
         } else if (p.trigger == TriggerTarget::L2) {
@@ -150,6 +160,20 @@ void SteerWalk(PadOverlay& o, float yaw) {
     o.walkSide = -std::sin(yaw) * speed;
     o.walkForward = std::cos(yaw) * speed;
     o.walkSteered = true;
+}
+
+void TurnWithHead(PadOverlay& o, float yaw) {
+    if (!o.walkActive || !std::isfinite(yaw)) return;
+    if (o.stickActive && Length(o.stick) > 0.0f) return;  // something else is already steering
+    const float side = o.walkSteered ? o.walkSide : 0.0f;
+    const float speed = std::sqrt(side * side + o.walkForward * o.walkForward);
+    if (!(speed > 0.05f)) return;
+    const float off = std::fabs(yaw);
+    if (off <= kTurnDeadzoneRad) return;
+    const float amount = std::clamp((off - kTurnDeadzoneRad) / (kTurnFullRad - kTurnDeadzoneRad), 0.0f, 1.0f);
+    const float deflection = kTurnMinStick + (1.0f - kTurnMinStick) * amount;
+    o.stick = Vec2{yaw > 0.0f ? -deflection : deflection, 0.0f};  // positive yaw is left
+    o.stickActive = true;
 }
 
 PadOverlay Combine(const PadOverlay& a, const PadOverlay& b) {

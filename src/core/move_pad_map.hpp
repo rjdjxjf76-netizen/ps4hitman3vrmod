@@ -49,6 +49,7 @@ struct ControllerProfile {
     std::array<Action, kMoveButtonCount> buttons{};
     TriggerTarget trigger = TriggerTarget::None;
     float triggerDigitalThreshold = 0.8f;  // UNCALIBRATED: analog level at which the digital L2/R2 bit is also set
+    bool hairTrigger = false;  // true: nothing below the threshold, a full pull as soon as it is reached
     bool aimEnabled = false;
     AimSettings aim{};
     float turnStrength = 1.0f;  // right-stick deflection sent by the turn buttons, 0..1
@@ -84,6 +85,7 @@ struct PadOverlay {
     float walkForward = 0.0f;  // left stick forward deflection (0..1; -1..1 once steered)
     bool walkSteered = false;  // true: (walkSide, walkForward) is a direction and both left stick axes are written
     float walkSide = 0.0f;     // +right
+    bool moveConnected = false;  // at least one Move is reporting (used to stand in for a switched-off DualShock)
     bool motionValid = false;  // the three below replace the pad's motion sensor readings
     Quat motionOrientation{};
     Vec3 motionAccel{};  // G
@@ -96,6 +98,7 @@ struct ControllerRuntime {
     FusionState fusion{};
     SwingState swing{};
     std::uint16_t prevButtons = 0;
+    bool triggerHeld = false;  // hair trigger state (released a little below where it engages)
 };
 
 // A disconnected sample contributes nothing and resets the per-controller state.
@@ -108,6 +111,13 @@ struct ControllerRuntime {
 
 // Turns a straight-ahead walk into a walk toward `yaw` radians (positive = left of the body's forward).
 void SteerWalk(PadOverlay& overlay, float yaw);
+
+// While walking with the head turned away from straight ahead, turns the body that way with the right stick: a
+// little at the edge of the dead zone, fully from kTurnFullRad. Standing still never turns. `yaw` as for SteerWalk.
+inline constexpr float kTurnDeadzoneRad = DegToRad(20.0f);  // UNCALIBRATED
+inline constexpr float kTurnFullRad = DegToRad(60.0f);      // UNCALIBRATED
+inline constexpr float kTurnMinStick = 0.35f;               // UNCALIBRATED: past the game's own stick dead zone
+void TurnWithHead(PadOverlay& overlay, float yaw);
 
 // Buttons OR together, triggers take the larger value, the stick with the larger magnitude wins, the larger
 // forward walk value wins.

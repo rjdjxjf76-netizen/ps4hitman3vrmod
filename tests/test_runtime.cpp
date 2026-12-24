@@ -422,3 +422,16 @@ TEST(runtime_hands_the_primary_move_motion_to_the_pad_only_while_tracking) {
         if (track) CHECK_NEAR(o->motionAccel.y, 1.0, 1e-6);
     }
 }
+
+TEST(runtime_moves_stand_in_for_a_switched_off_pad_and_yield_to_a_real_one) {
+    Rig rig = MakeRig();
+    rig.fake->samples[0].connected = true;
+    CHECK(rig.runtime->Start());
+    const auto standIn = rig.runtime->OverlayFor(3, false, 10000);
+    CHECK(standIn.has_value() && standIn->moveConnected);
+    CHECK(rig.runtime->OverlayFor(3, false, 10500).has_value());  // reused overlay
+    CHECK(rig.runtime->OverlayFor(5, true, 20000).has_value());   // a real pad takes over
+    CHECK(!rig.runtime->OverlayFor(3, false, 30000).has_value());
+    CHECK(rig.runtime->OverlayFor(5, false, 40000).has_value());  // that pad switched off: still served
+    CHECK(!rig.runtime->OverlayFor(7, true, 50000).has_value());  // a second real pad is not
+}

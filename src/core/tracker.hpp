@@ -26,6 +26,8 @@ inline constexpr std::uint32_t kStatusTracking = 1;
 
 // Result offsets
 inline constexpr std::size_t kResultHandle = 0;
+inline constexpr std::size_t kResultConnected = 4;  // connected, timestamps and recalibration state run up to the LED
+inline constexpr std::size_t kResultLedColor = 48;
 inline constexpr std::size_t kResultStatus = 52;
 inline constexpr std::size_t kResultQuality = 56;   // position quality, orientation quality, then velocities:
 inline constexpr std::size_t kResultMotionEnd = 112;  // linear and angular velocity/acceleration end here
@@ -49,9 +51,9 @@ enum class PoseCheck {
 // Heading of the head from a headset result (see YawOf). false if it carries no usable head or eye orientation.
 [[nodiscard]] bool ReadHeadYaw(const std::uint8_t* result, float& yaw);
 
-// Checks `moveResult` (kResultSize bytes, as returned for the Move) and, only if it passes, copies its tracking
-// status, qualities, motion and pose into `gameResult`. Handle, timestamps, LED colour and camera data stay the
-// DualShock's, so the game still sees the device it asked about.
+// Checks `moveResult` (kResultSize bytes, as returned for the Move) and, only if it passes, copies its connected
+// flag, timestamps, tracking status, qualities, motion and pose into `gameResult`. The handle, LED colour and camera
+// data stay the DualShock's, so the game still sees the device it asked about.
 [[nodiscard]] PoseCheck SubstitutePose(const std::uint8_t* moveResult, std::int32_t moveHandle,
                                        std::uint8_t* gameResult, float pitchOffsetDeg);
 

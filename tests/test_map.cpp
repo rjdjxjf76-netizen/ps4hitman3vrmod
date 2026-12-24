@@ -34,7 +34,9 @@ TEST(map_face_buttons_and_start_follow_the_profile) {
 }
 
 TEST(map_trigger_sets_analog_always_and_digital_past_threshold) {
-    const ControllerProfile p = DefaultPrimaryProfile();  // trigger -> R2, threshold 0.8
+    ControllerProfile p = DefaultPrimaryProfile();  // trigger -> R2, here as a plain analog trigger
+    p.hairTrigger = false;
+    p.triggerDigitalThreshold = 0.8f;
     ControllerRuntime rt;
 
     const PadOverlay light = BuildOverlay(Sample(0, 0.5f), p, rt, 0.016f);
@@ -266,28 +268,77 @@ TEST(map_has_input_follows_a_real_cross_press_through_build_overlay) {
     CHECK(Pressed(pressed, PadButton::Cross));
 }
 
-TEST(map_left_hand_turns_and_navigates_menus_by_default) {
+TEST(map_left_hand_covers_the_dpad_crouch_and_notebook_by_default) {
     const ControllerProfile p = DefaultSecondaryProfile();
     ControllerRuntime rt;
-    const PadOverlay left = BuildOverlay(Sample(MoveButtonBit(MoveButton::Select), 0.0f), p, rt, 0.016f);
-    CHECK(left.stickActive && left.stick.x == -1.0f && left.stick.y == 0.0f);
-    CHECK(left.pressMask == 0);  // turning presses no button
-    const PadOverlay right = BuildOverlay(Sample(MoveButtonBit(MoveButton::Start), 0.0f), p, rt, 0.016f);
-    CHECK(right.stick.x == 1.0f);
-    const PadOverlay both = BuildOverlay(
-        Sample(static_cast<std::uint16_t>(MoveButtonBit(MoveButton::Select) | MoveButtonBit(MoveButton::Start)), 0.0f),
-        p, rt, 0.016f);
-    CHECK(both.stick.x == 0.0f);
-
     const struct {
         MoveButton from;
         PadButton to;
-    } dpad[] = {{MoveButton::Square, PadButton::Left}, {MoveButton::Circle, PadButton::Right},
-                {MoveButton::Triangle, PadButton::Up}, {MoveButton::Cross, PadButton::Down}};
-    for (const auto& d : dpad) {
-        const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(d.from), 0.0f), p, rt, 0.016f);
-        CHECK(o.pressMask == PadButtonBit(d.to));
+    } wanted[] = {{MoveButton::Square, PadButton::Left},  {MoveButton::Circle, PadButton::Right},
+                  {MoveButton::Triangle, PadButton::Up},  {MoveButton::Cross, PadButton::Down},
+                  {MoveButton::Select, PadButton::R3},    {MoveButton::Start, PadButton::TouchPad},
+                  {MoveButton::Move, PadButton::L1}};
+    for (const auto& w : wanted) {
+        const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(w.from), 0.0f), p, rt, 0.016f);
+        CHECK(o.pressMask == PadButtonBit(w.to));
+        CHECK(!o.stickActive);
     }
+}
+
+TEST(map_turn_actions_still_push_the_stick_and_cancel_each_other) {
+    ControllerProfile p;
+    p.buttons[static_cast<std::size_t>(MoveButton::Square)] = {ActionKind::TurnLeft, PadButton::Cross};
+    p.buttons[static_cast<std::size_t>(MoveButton::Circle)] = {ActionKind::TurnRight, PadButton::Cross};
+    ControllerRuntime rt;
+    CHECK(BuildOverlay(Sample(MoveButtonBit(MoveButton::Square), 0.0f), p, rt, 0.016f).stick.x == -1.0f);
+    const PadOverlay both = BuildOverlay(
+        Sample(static_cast<std::uint16_t>(MoveButtonBit(MoveButton::Square) | MoveButtonBit(MoveButton::Circle)), 0.0f),
+        p, rt, 0.016f);
+    CHECK(both.stick.x == 0.0f);
+}
+
+TEST(map_right_trigger_fires_fully_on_a_light_squeeze_without_chatter) {
+    const ControllerProfile p = DefaultPrimaryProfile();
+    ControllerRuntime rt;
+    const auto at = [&](float t) { return BuildOverlay(Sample(0, t), p, rt, 0.016f); };
+    CHECK(at(0.2f).r2 == 0.0f);
+    CHECK(!Pressed(at(0.2f), PadButton::R2));
+    const PadOverlay shot = at(0.3f);
+    CHECK(shot.r2 == 1.0f && Pressed(shot, PadButton::R2));
+    CHECK(Pressed(at(0.2f), PadButton::R2));   // still held just below the threshold
+    CHECK(!Pressed(at(0.1f), PadButton::R2));  // released
+    CHECK(!Pressed(at(0.2f), PadButton::R2));
+}
+
+TEST(map_turn_with_head_only_while_walking_and_past_the_dead_zone) {
+    const auto walking = [](float speed) {
+        PadOverlay o;
+        o.walkActive = true;
+        o.walkForward = speed;
+        return o;
+    };
+    PadOverlay ahead = walking(1.0f);
+    TurnWithHead(ahead, DegToRad(10.0f));
+    CHECK(!ahead.stickActive);
+
+    PadOverlay still = walking(0.0f);
+    TurnWithHead(still, DegToRad(90.0f));
+    CHECK(!still.stickActive);
+
+    PadOverlay left = walking(0.8f);
+    SteerWalk(left, DegToRad(90.0f));  // forward is now zero, but he is still walking
+    TurnWithHead(left, DegToRad(90.0f));
+    CHECK(left.stickActive && left.stick.x == -1.0f && left.stick.y == 0.0f);
+
+    PadOverlay right = walking(0.8f);
+    TurnWithHead(right, DegToRad(-40.0f));  // halfway between the dead zone and full
+    CHECK_NEAR(right.stick.x, 0.35 + 0.65 * 0.5, 1e-5);
+
+    PadOverlay held = walking(0.8f);
+    held.stickActive = true;
+    held.stick = {1.0f, 0.0f};
+    TurnWithHead(held, DegToRad(90.0f));
+    CHECK(held.stick.x == 1.0f);
 }
 
 TEST(map_left_trigger_is_r1_past_the_threshold_only) {
@@ -343,6 +394,7 @@ TEST(map_right_hand_no_longer_steers_the_stick_by_pointing) {
 TEST(map_turn_strength_scales_the_stick) {
     ControllerProfile p = DefaultSecondaryProfile();
     p.turnStrength = 0.5f;
+    p.buttons[static_cast<std::size_t>(MoveButton::Start)] = {ActionKind::TurnRight, PadButton::Cross};
     ControllerRuntime rt;
     const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(MoveButton::Start), 0.0f), p, rt, 0.016f);
     CHECK(o.stick.x == 0.5f);

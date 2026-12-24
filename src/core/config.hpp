@@ -1,9 +1,7 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
-#include <string_view>
 
 #include "activation.hpp"
 #include "math3d.hpp"
@@ -17,6 +15,7 @@ namespace hm {
 // tracker's axes turn out mirrored), or wherever the game itself takes "stick forward".
 enum class WalkDirection : std::uint8_t { Head, HeadMirrored, Game };
 
+// Every setting is built into the plugin: these defaults are the only values it runs with.
 struct Config {
     bool enabled = true;
     bool injectAllHandles = false;  // false: inject only into the first pad handle that reads as connected
@@ -35,30 +34,5 @@ struct Config {
     SwingSettings swing{};
     std::array<ControllerProfile, 2> profiles{DefaultPrimaryProfile(), DefaultSecondaryProfile()};
 };
-
-struct ConfigWarning {
-    int line = 0;
-    char text[112] = {};
-};
-
-// Fixed capacity on purpose: the PS4 plugin links no C++ runtime library, so no std::string / std::vector here.
-struct ParseResult {
-    static constexpr std::size_t kMaxWarnings = 16;
-
-    Config config;
-    std::array<ConfigWarning, kMaxWarnings> warnings{};
-    std::size_t warningCount = 0;     // entries filled in `warnings`
-    std::size_t warningsDropped = 0;  // further problems that did not fit
-};
-
-// Never fails: bad lines are reported as warnings and the default (or clamped) value is kept.
-[[nodiscard]] ParseResult ParseConfig(std::string_view text);
-
-// The number grammar the INI uses: [+-] digits [. digits] [(e|E) [+-] digits]. Whole string must match,
-// result must be finite. Pure and locale independent (no strtof).
-[[nodiscard]] bool ParseFloatStrict(std::string_view text, float& out);
-
-// [+-] decimal digits, whole string, must fit in int32. Pure and locale independent.
-[[nodiscard]] bool ParseInt32Strict(std::string_view text, std::int32_t& out);
 
 }  // namespace hm

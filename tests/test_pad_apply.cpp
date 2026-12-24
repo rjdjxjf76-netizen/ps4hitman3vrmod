@@ -1,5 +1,6 @@
 #include <cstdint>
 
+#include "pad_abi.hpp"
 #include "pad_apply.hpp"
 #include "test_framework.hpp"
 
@@ -241,4 +242,14 @@ TEST(apply_motion_replaces_the_pad_sensors_only_when_valid) {
     CHECK(pad.orientation[0] == 0.0f && pad.orientation[3] == 1.0f);
     CHECK(pad.acceleration[1] == 1.0f);
     CHECK(pad.angularVelocity[2] == 0.3f);
+}
+
+TEST(apply_neutral_stand_in_pad_reads_as_an_idle_connected_controller) {
+    orbis::PadData pad;
+    pad.buttons = 0xFFFF;
+    orbis::MakeNeutralPad(pad, 1234);
+    CHECK(pad.connected == 1 && pad.buttons == 0 && pad.timestamp == 1234);
+    CHECK(pad.leftStick.x == 128 && pad.leftStick.y == 128 && pad.rightStick.x == 128 && pad.rightStick.y == 128);
+    CHECK(pad.analogButtons.l2 == 0 && pad.analogButtons.r2 == 0);
+    CHECK(pad.orientation[3] == 1.0f && pad.acceleration[1] == 1.0f && pad.reserved2[16] == 1);
 }

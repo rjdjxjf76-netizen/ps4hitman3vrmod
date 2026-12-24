@@ -11,7 +11,7 @@ enum class AimMode {
     Rate,
 };
 
-// Every numeric default below is UNCALIBRATED. They are starting points to tune in the INI, not measured values.
+// Every numeric default below is UNCALIBRATED. They are starting points, not measured values.
 struct AimSettings {
     AimMode mode = AimMode::Deflection;
     float maxYawDeg = 35.0f;          // Deflection: yaw offset that gives full stick

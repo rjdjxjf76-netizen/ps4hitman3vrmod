@@ -11,7 +11,7 @@ namespace hm {
 //
 // Every number below is an UNCALIBRATED estimate, not a measurement. The defaults come from a rough pendulum
 // estimate of a relaxed arm swing (about 2.5 rad/s for a lazy swing, about 8 rad/s for a hard run swing) and have not
-// been checked against a real controller. The `swing_debug` option in the INI logs the live numbers for tuning.
+// been checked against a real controller. SwingSettings::debugLog logs the live numbers for tuning.
 
 enum class SwingCombine : std::uint8_t {
     Mean,  // average of the connected hands: both arms swinging = full speed, one arm = about half

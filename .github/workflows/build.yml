@@ -6,7 +6,7 @@
 # step is what to send me.
 #
 # Use: put the project in a GitHub repository (push, or "Run workflow" on the Actions tab). When the run is green,
-# open it and download the artifact "hitman3_move" (it holds hitman3_move.prx and the sample INI).
+# open it and download the artifact "hitman3_move" (it holds hitman3_move.prx).
 
 name: Build hitman3_move.prx
 
@@ -90,7 +90,6 @@ jobs:
           name: hitman3_move
           path: |
             out/hitman3_move.prx
-            config/hitman3_move.ini
           if-no-files-found: error
 
       # After the upload on purpose: a failing host test still leaves you the .prx to look at.
