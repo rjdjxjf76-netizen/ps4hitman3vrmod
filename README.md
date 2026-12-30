@@ -31,6 +31,19 @@ on the left Move to run (left stick fully forward plus L1). Waving or swinging t
 heading both go where you look. A harder real push on the DualShock stick wins. Assumed, not checked in the game: the
 left stick's forward axis is how Hitman 3 VR moves you, and the DualShock stick Y byte is 0 at the top.
 
+## Higher resolution (not working yet)
+
+The plugin can patch the game's code at load time, but no address for Hitman 3's render resolution is known yet
+(`src/core/resolution_table.hpp` is empty, and no public patch for the game was found). To find it, the plugin saves
+the game's loaded code once:
+
+1. Start the game with the plugin, go into VR and wait for popup `[18]`, then popup `[19]` (without VR it starts after
+   3 minutes).
+2. Fetch the folder `/data/GoldHEN/hitman3_dump` by FTP, zip it, and send it.
+
+Delete the folder to save it again (also after a save that did not finish; it is not retried by itself). Do not put it in a public repository: it is the game's own code. A PSVR1 panel is
+960x1080 per eye, so a higher render resolution can only make the picture cleaner, and it costs frame rate.
+
 ## Build without installing anything: GitHub Actions
 
 `.github/workflows/build.yml` builds the `.prx` on GitHub's servers. Put the project in a GitHub repository (push it,

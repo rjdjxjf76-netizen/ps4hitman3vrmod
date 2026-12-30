@@ -27,12 +27,14 @@
 
 #include "activation.hpp"
 #include "config.hpp"
+#include "game_image.hpp"
 #include "log.hpp"
 #include "move_keeper.hpp"
 #include "move_source_orbis.hpp"
 #include "notify.hpp"
 #include "pad_hooks.hpp"
 #include "platform_io.hpp"
+#include "resolution_table.hpp"
 #include "runtime.hpp"
 #include "tracker_hooks.hpp"
 
@@ -143,6 +145,8 @@ constexpr int kTrackerWaitSeconds = 20;                // then try anyway, in ca
 constexpr std::uint32_t kKeeperTickUs = 500'000;       // how often the Move is offered to the tracker
 constexpr std::uint32_t kReopenTicks = 20;             // ticks between attempts to open the tracker library
 constexpr std::uint32_t kReportTicks[] = {40, 120, 300};  // about 20, 60 and 150 s: the on-screen report
+constexpr int kDumpAfterVrSeconds = 60;                   // so the game has set its VR rendering up
+constexpr int kDumpAnywaySeconds = 180;                   // without VR (or without it being detected)
 
 bool IsHmdSysmoduleLoaded() {
     static std::int32_t lastLogged = 1;  // sceSysmoduleIsLoaded returns 0 or a negative code, never 1
@@ -334,6 +338,58 @@ void ActivatePlugin(const hm::Config& config) {
     hm::orbis::Notify("hitman3_move: Move source did not start (see the log), pad passes through unchanged");
 }
 
+// Saves the game's loaded code once, while there is no resolution address for this build. Runs on its own thread
+// because the start-up thread never returns, and works without VR too.
+void* CaptureMain(void* /*unused*/) {
+    char game[48];
+    hm::orbis::DescribeGame(game, sizeof(game));
+    char text[160];
+    const hm::orbis::SaveState state = hm::orbis::GameCodeState();
+    if (state == hm::orbis::SaveState::Saved) {
+        std::snprintf(text, sizeof(text), "hitman3_move [19]: game code already saved in %s", hm::orbis::kDumpFolder);
+        hm::orbis::Notify(text);
+    } else if (state == hm::orbis::SaveState::Unfinished) {
+        std::snprintf(text, sizeof(text), "hitman3_move [19]: last save did not finish, delete %s to retry",
+                      hm::orbis::kDumpFolder);
+        hm::orbis::Notify(text);
+    } else {
+        std::snprintf(text, sizeof(text), "hitman3_move [17]: %s, no resolution patch for this version yet", game);
+        hm::Logf("%s", text);
+        hm::orbis::Notify(text);
+
+        int vrSeconds = 0;
+        bool wait = true;
+        for (int second = 0; wait && second < kDumpAnywaySeconds; ++second) {
+            if (HmSysmoduleIsLoaded(kSysmoduleHmd) == 0 && ++vrSeconds >= kDumpAfterVrSeconds) wait = false;
+            if (wait && !SleepUs(kPollIntervalUs)) break;
+        }
+        if (!g_shutdown.load(std::memory_order_acquire)) {
+            hm::orbis::Notify("hitman3_move [18]: saving the game code for the resolution patch, keep the game open");
+            if (hm::orbis::SaveGameCode()) {
+                std::snprintf(text, sizeof(text), "hitman3_move [19]: saved. Send the folder %s", hm::orbis::kDumpFolder);
+            } else {
+                std::snprintf(text, sizeof(text), "hitman3_move: could not save the game code (see the log)");
+            }
+            hm::Logf("%s", text);
+            hm::orbis::Notify(text);
+        }
+    }
+    scePthreadExit(nullptr);
+    return nullptr;
+}
+
+// Detached in effect: nothing ever joins these threads.
+bool StartThread(void* (*entry)(void*), const char* name) {
+    OrbisPthreadAttr attr;
+    const bool haveAttr = scePthreadAttrInit(&attr) == 0;
+    if (haveAttr) (void)scePthreadAttrSetstacksize(&attr, kThreadStackBytes);
+
+    OrbisPthread thread;
+    const std::int32_t ret = scePthreadCreate(&thread, haveAttr ? &attr : nullptr, entry, nullptr, name);
+    if (haveAttr) (void)scePthreadAttrDestroy(&attr);
+    return ret == 0;
+}
+
 void* StartupMain(void* /*unused*/) {
     if (SleepUs(kBootGraceUs)) {
         hm::SetLogSink(&LogLine);
@@ -341,6 +397,9 @@ void* StartupMain(void* /*unused*/) {
 
         const hm::Config config{};  // built in: no settings file is read
         hm::orbis::SetNotificationsEnabled(config.notifications);
+        if (!hm::orbis::HaveResolutionPatches() && !StartThread(&CaptureMain, "hitman3_move_dump")) {
+            hm::Logf("could not start the thread that saves the game code");
+        }
         if (WaitForActivation(config)) {
             ActivatePlugin(config);
         }
@@ -353,14 +412,13 @@ void* StartupMain(void* /*unused*/) {
 bool Load() {
     hm::orbis::Notify("hitman3_move [1]: plugin_load reached");  // the very first sign of life
 
-    OrbisPthreadAttr attr;
-    const bool haveAttr = scePthreadAttrInit(&attr) == 0;
-    if (haveAttr) (void)scePthreadAttrSetstacksize(&attr, kThreadStackBytes);
+    // The resolution has to change before the game creates its render targets, so this is not left to the thread.
+    if (hm::kResolutionBuildCount != 0) {
+        hm::SetLogSink(&LogLine);
+        hm::orbis::ApplyResolutionPatches();
+    }
 
-    OrbisPthread thread;
-    const std::int32_t ret = scePthreadCreate(&thread, haveAttr ? &attr : nullptr, &StartupMain, nullptr, "hitman3_move_start");
-    if (haveAttr) (void)scePthreadAttrDestroy(&attr);
-    if (ret != 0) {
+    if (!StartThread(&StartupMain, "hitman3_move_start")) {
         hm::orbis::Notify("hitman3_move: could not start the start-up thread, nothing active");
         return false;
     }

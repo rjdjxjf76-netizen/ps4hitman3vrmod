@@ -13,6 +13,7 @@ add_library(hm_core STATIC
     src/core/activation.cpp
     src/core/aim.cpp
     src/core/fusion.cpp
+    src/core/game_patch.cpp
     src/core/log.cpp
     src/core/math3d.cpp
     src/core/move_keeper.cpp
@@ -27,6 +28,7 @@ add_executable(hm_tests
     tests/test_activation.cpp
     tests/test_aim.cpp
     tests/test_fusion.cpp
+    tests/test_game_patch.cpp
     tests/test_keeper.cpp
     tests/test_map.cpp
     tests/test_math.cpp
