@@ -6,12 +6,11 @@
 #include "activation.hpp"
 #include "math3d.hpp"
 #include "move_pad_map.hpp"
-#include "swing.hpp"
 #include "fusion.hpp"
 
 namespace hm {
 
-// Where arm-swing walking goes: where the headset looks, the same with left and right swapped (in case the
+// Where the walk and run buttons take you: where the headset looks, the same with left and right swapped (in case the
 // tracker's axes turn out mirrored), or wherever the game itself takes "stick forward".
 enum class WalkDirection : std::uint8_t { Head, HeadMirrored, Game };
 
@@ -31,7 +30,6 @@ struct Config {
     WalkDirection walkDirection = WalkDirection::Head;
     bool sensorLog = false;         // log the raw Move sensor values about once per second (for checking axes)
     FusionSettings fusion{};
-    SwingSettings swing{};
     std::array<ControllerProfile, 2> profiles{DefaultPrimaryProfile(), DefaultSecondaryProfile()};
 };
 

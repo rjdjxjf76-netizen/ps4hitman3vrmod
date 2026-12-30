@@ -38,8 +38,6 @@ bool Runtime::Start() {
     trackedConnected_ = false;
     lastPollUs_.reset();
     lastOverlay_.reset();
-    debugPeakOmega_ = 0.0f;
-    debugLastLogUs_ = 0;
     active_.store(true, std::memory_order_release);
     return true;
 }
@@ -81,10 +79,6 @@ std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padCo
     if (config_.swapMoves) std::swap(samples[0], samples[1]);
 
     PadOverlay combined;
-    std::array<float, 2> swingEnvelope{};
-    std::array<bool, 2> swingPresent{};
-    float peakOmega = 0.0f;
-
     for (std::size_t i = 0; i < samples.size(); ++i) {
         MoveSample& s = samples[i];
         ControllerRuntime& rt = controllers_[i];
@@ -96,17 +90,8 @@ std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padCo
 
             s.orientationValid = UpdateFusion(rt.fusion, accel, gyro, dt, config_.fusion);
             if (s.orientationValid) s.orientation = rt.fusion.q;
-
-            // The swing measure uses the rate's magnitude only, so it does not depend on the axis map or on the
-            // fusion having started.
-            const float omega = Length(gyro);
-            UpdateSwingEnvelope(rt.swing, omega, dt, config_.swing);
-            swingEnvelope[i] = rt.swing.envelope;
-            swingPresent[i] = true;
-            peakOmega = std::max(peakOmega, omega);
         } else {
             s.orientationValid = false;
-            rt.swing = SwingState{};
         }
 
         combined = Combine(combined, BuildOverlay(s, config_.profiles[i], rt, dt));
@@ -126,26 +111,6 @@ std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padCo
         const float sign = config_.fusion.accelSign;  // at rest the pad reads +1 G upwards
         combined.motionAccel = Vec3{accel.x * sign, accel.y * sign, accel.z * sign};
         combined.motionGyro = RemapAxial(primary.gyro, config_.orientationAxes);
-    }
-
-    if (config_.swing.enabled && (swingPresent[0] || swingPresent[1])) {
-        const float level = CombineSwingEnvelopes(swingEnvelope, swingPresent, config_.swing.combine);
-        // The walk and run buttons stay in charge when they ask for more than the arms do.
-        combined.walkForward = std::max(combined.walkActive ? combined.walkForward : 0.0f,
-                                        SwingToForward(level, config_.swing));
-        combined.walkActive = true;
-
-        if (config_.swing.debugLog) {
-            debugPeakOmega_ = std::max(debugPeakOmega_, peakOmega);
-            if (nowUs - debugLastLogUs_ >= 1000000ull) {
-                if (debugPeakOmega_ > 0.5f) {
-                    Logf("swing: peak |w| %.2f rad/s, envelope %.2f rad/s, forward %.2f", static_cast<double>(debugPeakOmega_),
-                         static_cast<double>(level), static_cast<double>(combined.walkForward));
-                }
-                debugPeakOmega_ = 0.0f;
-                debugLastLogUs_ = nowUs;
-            }
-        }
     }
 
     lastOverlay_ = combined;

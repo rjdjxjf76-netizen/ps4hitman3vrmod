@@ -177,7 +177,7 @@ TEST(apply_walk_never_lowers_a_real_forward_push) {
 
 TEST(apply_walk_does_not_override_walking_backwards) {
     // The player pulls the stick back: the overlay (forward only) wins only when it is larger than the real forward
-    // component, which is negative here. Swinging while pulling back therefore moves you forward.
+    // component, which is negative here. Walking while pulling back therefore moves you forward.
     MockPad pad;
     pad.leftStick.y = 255;
     PadOverlay o;

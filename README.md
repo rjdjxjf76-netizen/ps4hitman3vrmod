@@ -4,11 +4,9 @@ A GoldHEN plugin that hooks the game's pad reads and merges PlayStation Move inp
 game sees, and hands the game's VR tracker the right Move's pose in place of the DualShock's:
 
 - **Walk and run buttons.** Hold X on the left Move to walk. Hold the big Move button on the left Move to run.
-- **Arm-swing running.** Swing the Moves like you are running and you walk forward. A slow swing is a slow walk, a
-  fast swing is a fast run. It drives the left stick.
 - **Tracked device.** The game asks the tracker about the DualShock and gets the right Move's pose (untested).
-- **Head steering.** Swinging walks toward where the headset looks (untested).
-- **Look-and-run turning.** Look off to one side while swinging and the body turns that way (untested).
+- **Head steering.** Walking goes toward where the headset looks (untested).
+- **Look-and-run turning.** Look off to one side while moving and the body turns that way (untested).
 - **Weapons and menus.** Left Move buttons are the D-pad (Square / Circle change weapons).
 - **Buttons.** Move buttons become pad buttons. The right T is a hair trigger for R2: a light squeeze is a full pull.
 - **DualShock off.** While the pad reads as not connected, the Moves are presented as the pad (untested).
@@ -18,35 +16,20 @@ game sees, and hands the game's VR tracker the right Move's pose in place of the
 
 | Part | State |
 | --- | --- |
-| Core (`src/core`): swing, fusion, aim, button mapping, runtime | Built and tested on the host. 190 tests pass with the SDK, 167 without (g++ with AddressSanitizer and UBSan, and clang Release). |
+| Core (`src/core`): fusion, aim, button mapping, runtime | Built and tested on the host. 190 tests pass with the SDK, 167 without (g++ with AddressSanitizer and UBSan, and clang Release). |
 | Move translation (`src/orbis/move_abi.hpp`) | Host-tested, including an end-to-end test from raw Move data through the runtime to the overlay. |
 | Move reader (`src/orbis/move_source_orbis.cpp`) | **Written, never run.** The libSceMove prototypes and struct come from one public source I could not check on hardware (see below). |
 | Hook layer (`pad_hooks.cpp`, `prologue_plan.cpp`, `plugin_main.cpp`) | Written against the real GoldHEN plugin SDK. Syntax-checked with clang against the real SDK and OpenOrbis headers. The "can this function be hooked safely" planner is unit-tested against the SDK's own HDE64 disassembler. **Never run on a console.** |
 | The `.prx` file | **Not produced here.** The sandbox has no OpenOrbis toolchain release. It is built by the GitHub workflow below. |
 | Tracker hook and sphere lights (`tracker_hooks.cpp`, `src/core/tracker.cpp`, `move_keeper.cpp`) | The byte-level and light logic is host-tested. The hooks themselves are compiled only and **never run on a console**. |
 | Sphere lights, head steering and tracked Move on build-17 | Tester reported that none of them worked. build-18 reworks that path and has not been tried. |
-| Arm-swing walking on a console | Reported working by the tester on build-14. |
 
-## Arm-swing running
+## Walking and running
 
-Each Move's gyroscope rate (its magnitude, so the way the sensor is mounted does not matter) is smoothed by an
-envelope follower: quick to rise, slow to fall, so the stick does not stutter at the end of each swing. The
-envelope becomes the forward deflection:
-
-    forward = clamp((envelope - minRadPerSec) / (fullRadPerSec - minRadPerSec), 0, 1) ^ curveExponent
-
-Both Moves count by default (mean of the hands that are connected): both arms swinging is full speed, one arm is
-about half, one connected Move uses that hand alone. With a headset heading the walk sets both left stick axes;
-without one it only raises the forward axis. A harder real push on the DualShock always wins. A snapshot that stops changing for 250 ms counts as
-"no controller", so a Move that drops out mid-swing does not keep you running.
-
-**Every number is an uncalibrated estimate** (a rough pendulum guess: about 2.5 rad/s for a lazy swing, about
-8 rad/s for a hard one), not a measurement of a real controller. They live in `SwingSettings` in
-`src/core/swing.hpp`; `debugLog` there logs the live `|w|`, envelope and forward values for tuning.
-
-Assumed, not checked in the game: the left stick's forward axis is how Hitman 3 VR moves you, and the DualShock
-stick Y byte is 0 at the top. If forward and back are swapped, flip `StickPolicy::invertY` in
-`src/core/pad_apply.hpp`.
+Hold X on the left Move to walk (left stick at 0.6, an untuned value in `move_pad_map.hpp`). Hold the big Move button
+on the left Move to run (left stick fully forward plus L1). Waving or swinging the Moves does nothing. With a headset
+heading both go where you look. A harder real push on the DualShock stick wins. Assumed, not checked in the game: the
+left stick's forward axis is how Hitman 3 VR moves you, and the DualShock stick Y byte is 0 at the top.
 
 ## Build without installing anything: GitHub Actions
 
@@ -79,7 +62,7 @@ Install: ONE file. Copy `hitman3_move.prx` to `/data/GoldHEN/plugins/` and add t
     [default]
     /data/GoldHEN/plugins/hitman3_move.prx=1
 
-There is no settings file for the plugin. Every setting is a default in `src/core/config.hpp`, `swing.hpp` and
+There is no settings file for the plugin. Every setting is a default in `src/core/config.hpp` and
 `move_pad_map.cpp`, and an old `/data/GoldHEN/hitman3_move.ini` is not read. GoldHEN 2.3 or newer with plugin loading
 enabled in the GoldHEN menu.
 
@@ -177,7 +160,7 @@ To check the sensor axes, build with `Config::sensorLog = true`: hold the Move s
 the logged `|a|^2` should be about 1.0 with the 1 G on raw Y.
 
 **3. Check tracking.** With the DualShock on, look at the right Move's sphere and wait for the first report popup.
-Hold the Move where the PS Camera can see it. Then look left and swing both arms: you should walk left.
+Hold the Move where the PS Camera can see it. Then look left and hold X on the left Move: you should walk left.
 
 **4. Check the DualShock-off mode.** Start the game with the DualShock on, wait for popups 11, 14 and 15, then switch
 it off (hold PS, or Quick Menu). Popup 16 should show within a few seconds and the Moves should keep working. If the
@@ -189,7 +172,7 @@ libSceMove reports acceleration and angular velocity but no orientation, so `src
 Mahony-style filter integrates the gyroscope and lets gravity correct roll and pitch. Yaw has no reference and will
 drift slowly. The gyro is integrated at the pad poll rate (one Move read per game pad read), so very fast wrist
 flicks are under-integrated. This orientation is only used when `ControllerProfile::aimEnabled` is set (it is not);
-the tracked pose comes from the PS Camera tracker instead. The swing feature does not use the fusion and works even if the axes are wrong.
+the tracked pose comes from the PS Camera tracker instead.
 
 ## What the hook layer does (and the SDK behaviors it works around)
 
@@ -283,8 +266,7 @@ The notebook (touchpad) has no Move button.
 | Select | R3: crouch |
 | T | R1: pick up, stow at your chest, reload |
 
-Swinging both Moves walks (slow swing = walk, fast swing = run, stop swinging = stop) toward where the headset looks,
-and looking off to one side while swinging turns you.
+Walking and running go toward where the headset looks, and looking off to one side while moving turns you.
 
 The DualShock keeps working alongside when it is on: buttons are OR-ed, triggers take the larger value, and a stick
 only changes when the overlay's value is larger. While the system UI is showing, a Move sends no buttons and no
@@ -307,14 +289,11 @@ declarations agree on every offset used: OpenOrbis `include/orbis/_types/pad.h` 
 
 ## Verified versus assumed
 
-- Verified here: the swing envelope and mapping (monotonic, rides through the zero-crossings of a synthetic swing,
-  stops when the swing stops); the fusion against synthetic rotations (convergence, bounded gyro-bias error, gap and
+- Verified here: the walk and run buttons; the fusion against synthetic rotations (convergence, bounded gyro-bias error, gap and
   garbage handling); axis remapping for proper and improper maps, including the axial-vector sign; the Move data
   translation, stale-data guard and implausible-value guard; the whole chain from raw Move data to the overlay;
   stick merging; the hook planner against the real HDE64 on hand-assembled prologues; syntax of the
   PS4 layer against real headers; the import list of the compiled objects.
-- Synthetic means synthetic: the swing tests feed a made-up `|sin|` signal. They prove the filter does what it says,
-  not that a real arm produces those numbers.
 - Read from public sources, not run on hardware: the pad layout and bits, the loader's call flow, the SDK
   behaviors listed above, and everything about libSceMove.
 - Assumed: `scePadReadState` returns 0 on success and `scePadRead` a positive entry count; the address taken

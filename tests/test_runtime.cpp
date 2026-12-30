@@ -221,27 +221,17 @@ TEST(runtime_aim_waits_for_a_usable_gravity_reading) {
     CHECK(!o->stickActive);
 }
 
-TEST(runtime_swing_speed_sets_the_forward_walk) {
+TEST(runtime_waving_the_moves_never_walks) {
     Rig rig = MakeRig();
     rig.fake->samples[0] = Resting();
+    rig.fake->samples[1] = Resting();
     CHECK(rig.runtime->Start());
     std::uint64_t now = 0;
-
-    // A hard swing (10 rad/s, above the 8 rad/s that gives full speed) for 1 s.
-    auto o = RunSteps(rig, now, 100, {0.0f, 10.0f, 0.0f});
-    CHECK(o.has_value() && o->walkActive);
-    CHECK_NEAR(o->walkForward, 1.0, 1e-3);
-
-    // A slower swing (4 rad/s) settles at a proportionally lower speed: (4 - 2.5) / (8 - 2.5).
-    o = RunSteps(rig, now, 300, {0.0f, 4.0f, 0.0f});
-    CHECK_NEAR(o->walkForward, 1.5 / 5.5, 5e-3);
-
-    // Stopping the swing stops the walk.
-    o = RunSteps(rig, now, 300, {});
-    CHECK_NEAR(o->walkForward, 0.0, 1e-6);
+    const auto o = RunSteps(rig, now, 200, {0.0f, 10.0f, 0.0f}, {0.0f, 10.0f, 0.0f}, true);
+    CHECK(o.has_value() && !o->walkActive);
 }
 
-TEST(runtime_walk_and_run_buttons_move_without_swinging) {
+TEST(runtime_walk_and_run_buttons_move) {
     Rig rig = MakeRig();
     CHECK(rig.runtime->Start());
     rig.fake->samples[1].connected = true;
@@ -258,123 +248,7 @@ TEST(runtime_walk_and_run_buttons_move_without_swinging) {
 
     rig.fake->samples[1].buttons = 0;
     o = rig.runtime->OverlayFor(1, true, 30000);
-    CHECK(o.has_value());
-    CHECK_NEAR(o->walkForward, 0.0, 1e-6);
-}
-
-TEST(runtime_swing_does_not_depend_on_the_axis_map_or_the_fusion) {
-    Config cfg;
-    cfg.orientationAxes = AxisMap{{2, 0, 1}, {-1, 1, 1}};
-    Rig rig = MakeRig(cfg);
-    MoveSample s = Resting();
-    s.accel = {0.0f, 3.0f, 0.0f};  // fusion never starts
-    rig.fake->samples[0] = s;
-    CHECK(rig.runtime->Start());
-    std::uint64_t now = 0;
-    const auto o = RunSteps(rig, now, 100, {6.0f, 0.0f, 0.0f});
-    CHECK(o.has_value() && o->walkActive);
-    CHECK(o->walkForward > 0.5f);
-}
-
-TEST(runtime_swing_combines_both_hands) {
-    Config cfg;  // mean by default
-    Rig rig = MakeRig(cfg);
-    rig.fake->samples[0] = Resting();
-    rig.fake->samples[1] = Resting();
-    CHECK(rig.runtime->Start());
-    std::uint64_t now = 0;
-
-    // One hand at 10 rad/s, the other still: the mean envelope is 5 rad/s.
-    auto o = RunSteps(rig, now, 200, {0.0f, 10.0f, 0.0f}, {}, true);
-    CHECK_NEAR(o->walkForward, (5.0 - 2.5) / 5.5, 5e-3);
-
-    // Both hands swinging gives full speed.
-    o = RunSteps(rig, now, 200, {0.0f, 10.0f, 0.0f}, {0.0f, 10.0f, 0.0f}, true);
-    CHECK_NEAR(o->walkForward, 1.0, 1e-3);
-}
-
-TEST(runtime_swing_max_mode_lets_either_hand_decide) {
-    Config cfg;
-    cfg.swing.combine = SwingCombine::Max;
-    Rig rig = MakeRig(cfg);
-    rig.fake->samples[0] = Resting();
-    rig.fake->samples[1] = Resting();
-    CHECK(rig.runtime->Start());
-    std::uint64_t now = 0;
-    const auto o = RunSteps(rig, now, 200, {}, {0.0f, 10.0f, 0.0f}, true);
-    CHECK_NEAR(o->walkForward, 1.0, 1e-3);
-}
-
-TEST(runtime_swing_with_only_one_hand_connected_uses_that_hand) {
-    Rig rig = MakeRig();
-    rig.fake->samples[0] = Resting();  // the second Move is not connected
-    CHECK(rig.runtime->Start());
-    std::uint64_t now = 0;
-    const auto o = RunSteps(rig, now, 200, {0.0f, 10.0f, 0.0f});
-    CHECK_NEAR(o->walkForward, 1.0, 1e-3);
-}
-
-TEST(runtime_swing_can_be_switched_off) {
-    Config cfg;
-    cfg.swing.enabled = false;
-    Rig rig = MakeRig(cfg);
-    rig.fake->samples[0] = Resting();
-    CHECK(rig.runtime->Start());
-    std::uint64_t now = 0;
-    const auto o = RunSteps(rig, now, 100, {0.0f, 10.0f, 0.0f});
-    CHECK(o.has_value());
-    CHECK(!o->walkActive);
-}
-
-TEST(runtime_swing_needs_a_complete_imu_read) {
-    Rig rig = MakeRig();
-    MoveSample s = Resting();
-    s.imuValid = false;  // the source could not read the sensors
-    s.gyro = {0.0f, 10.0f, 0.0f};
-    rig.fake->samples[0] = s;
-    CHECK(rig.runtime->Start());
-    std::uint64_t now = 0;
-    const auto o = RunSteps(rig, now, 50, {0.0f, 10.0f, 0.0f});
-    CHECK(o.has_value());
-    CHECK(!o->walkActive);
-
-    // Non-finite sensor values are rejected the same way.
-    rig.fake->samples[0].imuValid = true;
-    const float nan = std::numeric_limits<float>::quiet_NaN();
-    const auto bad = RunSteps(rig, now, 1, {nan, 0.0f, 0.0f});
-    CHECK(!bad->walkActive);
-}
-
-TEST(runtime_swing_envelope_does_not_survive_a_disconnect) {
-    Rig rig = MakeRig();
-    rig.fake->samples[0] = Resting();
-    CHECK(rig.runtime->Start());
-    std::uint64_t now = 0;
-    auto o = RunSteps(rig, now, 100, {0.0f, 10.0f, 0.0f});
-    CHECK_NEAR(o->walkForward, 1.0, 1e-3);
-
-    rig.fake->samples[0].connected = false;
-    o = RunSteps(rig, now, 1, {});
-    CHECK(!o->walkActive);
-
-    rig.fake->samples[0].connected = true;  // comes back, held still
-    o = RunSteps(rig, now, 1, {});
-    CHECK(o->walkActive);
-    CHECK_NEAR(o->walkForward, 0.0, 1e-6);  // not the stale full-speed envelope
-}
-
-TEST(runtime_swing_a_long_pause_in_pad_reads_resets_the_walk) {
-    Rig rig = MakeRig();
-    rig.fake->samples[0] = Resting();
-    CHECK(rig.runtime->Start());
-    std::uint64_t now = 0;
-    auto o = RunSteps(rig, now, 100, {0.0f, 10.0f, 0.0f});
-    CHECK_NEAR(o->walkForward, 1.0, 1e-3);
-
-    now += 2000000;  // two seconds with no pad reads (a menu, a loading screen)
-    rig.fake->samples[0].gyro = {0.0f, 10.0f, 0.0f};
-    o = rig.runtime->OverlayFor(5, true, now);
-    CHECK_NEAR(o->walkForward, 0.0, 1e-6);
+    CHECK(o.has_value() && !o->walkActive);
 }
 
 TEST(runtime_swap_moves_exchanges_which_controller_aims_and_fires) {

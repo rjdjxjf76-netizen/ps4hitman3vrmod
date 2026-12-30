@@ -9,7 +9,6 @@
 #include "aim.hpp"
 #include "fusion.hpp"
 #include "math3d.hpp"
-#include "swing.hpp"
 
 namespace hm {
 
@@ -98,7 +97,6 @@ struct PadOverlay {
 struct ControllerRuntime {
     AimState aim{};
     FusionState fusion{};
-    SwingState swing{};
     std::uint16_t prevButtons = 0;
     bool triggerHeld = false;  // hair trigger state (released a little below where it engages)
 };

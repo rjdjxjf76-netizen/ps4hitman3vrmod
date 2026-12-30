@@ -206,7 +206,7 @@ public:
 
 }  // namespace
 
-TEST(move_abi_end_to_end_swing_and_buttons_through_the_runtime) {
+TEST(move_abi_end_to_end_buttons_through_the_runtime) {
     Config cfg;
     DataSource src;
     Runtime rt(cfg, &src);
@@ -226,14 +226,13 @@ TEST(move_abi_end_to_end_swing_and_buttons_through_the_runtime) {
     std::optional<PadOverlay> o;
     for (int i = 0; i < 100; ++i) o = step(10.0f, movebit::kCross, 255);
     CHECK(o.has_value());
-    CHECK(o->walkActive);
-    CHECK_NEAR(o->walkForward, 1.0, 1e-3);
+    CHECK(!o->walkActive);  // this is the right hand: its X is a button, and waving it does not walk
     CHECK((o->pressMask & PadButtonBit(PadButton::Cross)) != 0);
     CHECK(o->r2Active);
     CHECK_NEAR(o->r2, 1.0, 1e-6);
 
     // The Move goes quiet and keeps returning the very same snapshot (buttons held, gyro high). After the stale
-    // timeout it must stop walking and release the buttons instead of running forever.
+    // timeout it must release the buttons instead of holding them forever.
     const MoveData frozen = *src.data[0];
     for (int i = 0; i < 40; ++i) {  // 400 ms with no new data
         src.nowUs += 10000;

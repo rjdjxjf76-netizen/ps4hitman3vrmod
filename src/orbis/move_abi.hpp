@@ -126,7 +126,7 @@ inline constexpr float kMaxPlausibleGyroRadPerSec = 200.0f;
 }
 
 // A Move that has gone quiet (battery, out of range, dropped link) may keep returning its last snapshot. Held
-// buttons and a high gyro rate in that snapshot would then stay "pressed" or "swinging" forever, so a snapshot that
+// buttons and a high gyro rate in that snapshot would then stay "pressed" forever, so a snapshot that
 // has not changed for kStaleTimeoutUs is treated as no controller.
 inline constexpr std::uint64_t kStaleTimeoutUs = 250000;
 
@@ -150,7 +150,7 @@ struct FreshnessTracker {
 };
 
 // Translates a snapshot returned with code 0 into a sample.
-//   - not fresh or not plausible: connected = false (no stuck buttons, no phantom swing)
+//   - not fresh or not plausible: connected = false (no stuck buttons)
 //   - system UI showing (intercepted bit): connected = true but no buttons, no trigger and no IMU data
 //   - otherwise: buttons, trigger 0..1, and the raw IMU vectors
 [[nodiscard]] inline hm::MoveSample ToSample(const MoveData& d, bool fresh) {

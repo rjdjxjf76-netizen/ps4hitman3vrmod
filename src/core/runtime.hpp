@@ -55,10 +55,6 @@ private:
     bool trackedConnected_ = false;  // the tracked handle has been seen connected
     std::optional<std::uint64_t> lastPollUs_;
     std::optional<PadOverlay> lastOverlay_;
-
-    // swing_debug bookkeeping
-    float debugPeakOmega_ = 0.0f;
-    std::uint64_t debugLastLogUs_ = 0;
 };
 
 }  // namespace hm
