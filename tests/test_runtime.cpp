@@ -241,6 +241,27 @@ TEST(runtime_swing_speed_sets_the_forward_walk) {
     CHECK_NEAR(o->walkForward, 0.0, 1e-6);
 }
 
+TEST(runtime_walk_and_run_buttons_move_without_swinging) {
+    Rig rig = MakeRig();
+    CHECK(rig.runtime->Start());
+    rig.fake->samples[1].connected = true;
+    rig.fake->samples[1].imuValid = true;
+    rig.fake->samples[1].buttons = MoveButtonBit(MoveButton::Cross);
+    auto o = rig.runtime->OverlayFor(1, true, 10000);
+    CHECK(o.has_value() && o->walkActive);
+    CHECK_NEAR(o->walkForward, kButtonWalk, 1e-6);
+
+    rig.fake->samples[1].buttons = MoveButtonBit(MoveButton::Move);
+    o = rig.runtime->OverlayFor(1, true, 20000);
+    CHECK(o.has_value() && o->walkActive);
+    CHECK_NEAR(o->walkForward, 1.0, 1e-6);
+
+    rig.fake->samples[1].buttons = 0;
+    o = rig.runtime->OverlayFor(1, true, 30000);
+    CHECK(o.has_value());
+    CHECK_NEAR(o->walkForward, 0.0, 1e-6);
+}
+
 TEST(runtime_swing_does_not_depend_on_the_axis_map_or_the_fusion) {
     Config cfg;
     cfg.orientationAxes = AxisMap{{2, 0, 1}, {-1, 1, 1}};

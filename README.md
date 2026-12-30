@@ -3,6 +3,7 @@
 A GoldHEN plugin that hooks the game's pad reads and merges PlayStation Move input into the DualShock data the
 game sees, and hands the game's VR tracker the right Move's pose in place of the DualShock's:
 
+- **Walk and run buttons.** Hold X on the left Move to walk. Hold the big Move button on the left Move to run.
 - **Arm-swing running.** Swing the Moves like you are running and you walk forward. A slow swing is a slow walk, a
   fast swing is a fast run. It drives the left stick.
 - **Tracked device.** The game asks the tracker about the DualShock and gets the right Move's pose (untested).
@@ -261,6 +262,7 @@ own. Independent hands would need offsets from this exact game build, which I do
 ## Layout
 
 Based on public Hitman 3 control lists, not checked against this build's binding screen. Both Moves are needed.
+The notebook (touchpad) has no Move button.
 
 | Right Move (slot 0) | Does |
 | --- | --- |
@@ -274,11 +276,12 @@ Based on public Hitman 3 control lists, not checked against this build's binding
 | Left Move (slot 1) | Does |
 | --- | --- |
 | Square / Circle | D-pad left / right: cycle inventory and weapons |
-| Triangle / Cross | D-pad up / down: holster / drop |
+| Cross | walk while held |
+| Move (big button) | run while held (full stick + L1) |
+| Triangle | D-pad up: holster |
+| Start | D-pad down: inventory |
 | Select | R3: crouch |
-| Start | touchpad: notebook |
 | T | R1: pick up, stow at your chest, reload |
-| Move | L1 |
 
 Swinging both Moves walks (slow swing = walk, fast swing = run, stop swinging = stop) toward where the headset looks,
 and looking off to one side while swinging turns you.

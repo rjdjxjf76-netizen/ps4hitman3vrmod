@@ -268,21 +268,48 @@ TEST(map_has_input_follows_a_real_cross_press_through_build_overlay) {
     CHECK(Pressed(pressed, PadButton::Cross));
 }
 
-TEST(map_left_hand_covers_the_dpad_crouch_and_notebook_by_default) {
+TEST(map_left_hand_covers_the_dpad_and_crouch_by_default) {
     const ControllerProfile p = DefaultSecondaryProfile();
     ControllerRuntime rt;
     const struct {
         MoveButton from;
         PadButton to;
     } wanted[] = {{MoveButton::Square, PadButton::Left},  {MoveButton::Circle, PadButton::Right},
-                  {MoveButton::Triangle, PadButton::Up},  {MoveButton::Cross, PadButton::Down},
-                  {MoveButton::Select, PadButton::R3},    {MoveButton::Start, PadButton::TouchPad},
-                  {MoveButton::Move, PadButton::L1}};
+                  {MoveButton::Triangle, PadButton::Up},  {MoveButton::Start, PadButton::Down},
+                  {MoveButton::Select, PadButton::R3}};
     for (const auto& w : wanted) {
         const PadOverlay o = BuildOverlay(Sample(MoveButtonBit(w.from), 0.0f), p, rt, 0.016f);
         CHECK(o.pressMask == PadButtonBit(w.to));
-        CHECK(!o.stickActive);
+        CHECK(!o.stickActive && !o.walkActive);
     }
+}
+
+TEST(map_left_x_walks_and_the_big_button_runs) {
+    const ControllerProfile p = DefaultSecondaryProfile();
+    ControllerRuntime rt;
+    const PadOverlay walk = BuildOverlay(Sample(MoveButtonBit(MoveButton::Cross), 0.0f), p, rt, 0.016f);
+    CHECK(walk.walkActive && walk.walkForward == kButtonWalk);
+    CHECK(walk.pressMask == 0);  // X itself is not passed on to the game from this hand
+    CHECK(HasInput(walk));
+
+    const PadOverlay run = BuildOverlay(Sample(MoveButtonBit(MoveButton::Move), 0.0f), p, rt, 0.016f);
+    CHECK(run.walkActive && run.walkForward == 1.0f);
+    CHECK(run.pressMask == PadButtonBit(PadButton::L1));
+
+    const auto both = static_cast<std::uint16_t>(MoveButtonBit(MoveButton::Cross) | MoveButtonBit(MoveButton::Move));
+    CHECK(BuildOverlay(Sample(both, 0.0f), p, rt, 0.016f).walkForward == 1.0f);
+
+    const PadOverlay released = BuildOverlay(Sample(0, 0.0f), p, rt, 0.016f);
+    CHECK(!released.walkActive && !HasInput(released));
+}
+
+TEST(map_right_x_and_big_button_keep_their_pad_buttons) {
+    const ControllerProfile p = DefaultPrimaryProfile();
+    ControllerRuntime rt;
+    const PadOverlay x = BuildOverlay(Sample(MoveButtonBit(MoveButton::Cross), 0.0f), p, rt, 0.016f);
+    CHECK(x.pressMask == PadButtonBit(PadButton::Cross) && !x.walkActive);
+    const PadOverlay big = BuildOverlay(Sample(MoveButtonBit(MoveButton::Move), 0.0f), p, rt, 0.016f);
+    CHECK(Pressed(big, PadButton::L2) && !big.walkActive);
 }
 
 TEST(map_turn_actions_still_push_the_stick_and_cancel_each_other) {

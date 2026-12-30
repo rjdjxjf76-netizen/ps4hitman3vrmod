@@ -35,11 +35,13 @@ inline constexpr std::uint16_t kAllMoveButtons = static_cast<std::uint16_t>((1u 
 [[nodiscard]] std::optional<PadButton> ParsePadButton(std::string_view lowerCase);
 
 // TurnLeft / TurnRight push the right stick fully to that side (the Move has no stick of its own).
-enum class ActionKind : std::uint8_t { None, Pad, Recenter, TurnLeft, TurnRight };
+// Walk pushes the left stick forward while held. Run pushes it fully and also holds `pad`, the game's run button.
+enum class ActionKind : std::uint8_t { None, Pad, Recenter, TurnLeft, TurnRight, Walk, Run };
+inline constexpr float kButtonWalk = 0.6f;  // UNCALIBRATED: left stick deflection of the walk button
 
 struct Action {
     ActionKind kind = ActionKind::None;
-    PadButton pad = PadButton::Cross;  // only meaningful when kind == Pad
+    PadButton pad = PadButton::Cross;  // only meaningful when kind == Pad or Run
 };
 
 // L2 / R2 are analog (plus the digital bit past the threshold). R1 is a plain button pressed past the threshold.

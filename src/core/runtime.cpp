@@ -130,8 +130,10 @@ std::optional<PadOverlay> Runtime::OverlayFor(std::int32_t padHandle, bool padCo
 
     if (config_.swing.enabled && (swingPresent[0] || swingPresent[1])) {
         const float level = CombineSwingEnvelopes(swingEnvelope, swingPresent, config_.swing.combine);
+        // The walk and run buttons stay in charge when they ask for more than the arms do.
+        combined.walkForward = std::max(combined.walkActive ? combined.walkForward : 0.0f,
+                                        SwingToForward(level, config_.swing));
         combined.walkActive = true;
-        combined.walkForward = SwingToForward(level, config_.swing);
 
         if (config_.swing.debugLog) {
             debugPeakOmega_ = std::max(debugPeakOmega_, peakOmega);

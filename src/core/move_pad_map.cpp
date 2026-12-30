@@ -60,16 +60,16 @@ ControllerProfile DefaultPrimaryProfile() {
 
 ControllerProfile DefaultSecondaryProfile() {
     ControllerProfile p;
-    // The right hand already has the face buttons, so the left hand's are the D-pad (Square / Circle cycle the
-    // inventory, which is how weapons are changed) and what would otherwise need the DualShock: crouch and the
-    // notebook. Turning is done by looking while running. The trigger is R1: pick up, stow, reload.
+    // The left hand moves: X walks, the big Move button runs (L1 is "hold to run" in a public control list, not
+    // checked on this build). The rest of the left hand is the D-pad (Square / Circle change weapons, Start opens the
+    // inventory) and crouch; the notebook has no button. Turning is done by looking while moving. The trigger is R1.
     SetButton(p, MoveButton::Square, PadAction(PadButton::Left));
     SetButton(p, MoveButton::Circle, PadAction(PadButton::Right));
     SetButton(p, MoveButton::Triangle, PadAction(PadButton::Up));
-    SetButton(p, MoveButton::Cross, PadAction(PadButton::Down));
+    SetButton(p, MoveButton::Cross, {ActionKind::Walk, PadButton::Cross});
     SetButton(p, MoveButton::Select, PadAction(PadButton::R3));
-    SetButton(p, MoveButton::Start, PadAction(PadButton::TouchPad));
-    SetButton(p, MoveButton::Move, PadAction(PadButton::L1));
+    SetButton(p, MoveButton::Start, PadAction(PadButton::Down));
+    SetButton(p, MoveButton::Move, {ActionKind::Run, PadButton::L1});
     p.trigger = TriggerTarget::R1;
     p.aimEnabled = false;
     return p;
@@ -97,6 +97,11 @@ PadOverlay BuildOverlay(const MoveSample& m, const ControllerProfile& p, Control
         const Action& a = p.buttons[i];
         if (a.kind == ActionKind::Pad) {
             o.pressMask |= PadButtonBit(a.pad);
+        } else if (a.kind == ActionKind::Walk || a.kind == ActionKind::Run) {
+            const bool run = a.kind == ActionKind::Run;
+            o.walkActive = true;
+            o.walkForward = std::max(o.walkForward, run ? 1.0f : kButtonWalk);
+            if (run) o.pressMask |= PadButtonBit(a.pad);
         } else if (a.kind == ActionKind::TurnLeft) {
             turn -= 1.0f;
             turning = true;
