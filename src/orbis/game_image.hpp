@@ -2,12 +2,15 @@
 
 // The running game as a target: recognising its build, patching its resolution and saving its loaded code.
 
+#include "game_patch.hpp"
+
 namespace hm::orbis {
 
 inline constexpr const char* kDumpFolder = "/data/GoldHEN/hitman3_dump";
 
-// Applies the patches for this build from resolution_table.hpp, if it has any.
-void ApplyResolutionPatches();
+// Applies the patches for this build from resolution_table.hpp. False when the table has nothing for the running
+// game; otherwise `result` says how it went.
+bool ApplyResolutionPatches(PatchResult& result);
 
 // True when the table has patches for the running build, so there is nothing to search for.
 [[nodiscard]] bool HaveResolutionPatches();

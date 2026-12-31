@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "game_patch.hpp"
+#include "resolution_table.hpp"
 #include "test_framework.hpp"
 
 using namespace hm;
@@ -98,6 +99,20 @@ TEST(patch_writes_every_change_when_all_bytes_match) {
     FakeMemory memory;
     CHECK(ApplyPatches(Build(patches, 2), Image(), memory) == PatchResult::Applied);
     CHECK(memory.bytes[0x10] == 0x11 && memory.bytes[0x11] == 0x22 && memory.bytes[0xFF] == 0x44);
+}
+
+TEST(patch_table_bytes_are_the_scales_it_names) {
+    for (std::size_t i = 0; i < kResolutionBuildCount; ++i) {
+        CHECK(kResolutionBuilds[i].patchCount == 1);
+        const BytePatch& p = kResolutionBuilds[i].patches[0];
+        float before[2], after[2];
+        CHECK(p.length == sizeof(before));
+        std::memcpy(before, p.expected.data(), sizeof(before));
+        std::memcpy(after, p.replacement.data(), sizeof(after));
+        CHECK(before[0] == kOriginalScalePs4 && before[1] == kOriginalScalePro);
+        CHECK(after[0] == kPatchedScalePs4 && after[1] == kPatchedScalePro);
+        CHECK(p.rva + p.length <= kResolutionBuilds[i].codeSize);
+    }
 }
 
 TEST(patch_writes_nothing_when_any_check_fails) {

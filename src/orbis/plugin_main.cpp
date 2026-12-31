@@ -413,9 +413,17 @@ bool Load() {
     hm::orbis::Notify("hitman3_move [1]: plugin_load reached");  // the very first sign of life
 
     // The resolution has to change before the game creates its render targets, so this is not left to the thread.
-    if (hm::kResolutionBuildCount != 0) {
-        hm::SetLogSink(&LogLine);
-        hm::orbis::ApplyResolutionPatches();
+    hm::SetLogSink(&LogLine);
+    hm::PatchResult patch = hm::PatchResult::NothingToDo;
+    if (hm::orbis::ApplyResolutionPatches(patch)) {
+        if (patch == hm::PatchResult::Applied) {
+            hm::orbis::Notify("hitman3_move [20]: higher headset resolution applied");
+        } else {
+            char text[96];
+            std::snprintf(text, sizeof(text), "hitman3_move [20]: resolution NOT changed (reason %d)",
+                          static_cast<int>(patch));
+            hm::orbis::Notify(text);
+        }
     }
 
     if (!StartThread(&StartupMain, "hitman3_move_start")) {

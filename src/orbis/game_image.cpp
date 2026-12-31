@@ -68,12 +68,14 @@ std::size_t ListModules(Module* out, std::size_t capacity) {
     return used;
 }
 
+// One module at a time: this also runs inside plugin_load, on a thread whose stack size is not known.
 bool FindGame(Module& out) {
-    Module modules[kMaxSavedModules];
-    const std::size_t count = ListModules(modules, kMaxSavedModules);
+    OrbisKernelModule handles[kMaxModules];
+    std::size_t count = 0;
+    if (sceKernelGetModuleList(handles, kMaxModules, &count) != 0) return false;
+    if (count > kMaxModules) count = kMaxModules;
     for (std::size_t i = 0; i < count; ++i) {
-        if (std::strcmp(modules[i].name, "eboot.bin") == 0 && modules[i].image.segmentCount > 0) {
-            out = modules[i];
+        if (ReadModule(handles[i], out) && std::strcmp(out.name, "eboot.bin") == 0 && out.image.segmentCount > 0) {
             return true;
         }
     }
@@ -169,20 +171,21 @@ void DescribeGame(char* out, unsigned long size) {
     std::snprintf(out, size, "%s %s", info.titleid, info.version);
 }
 
-void ApplyResolutionPatches() {
+bool ApplyResolutionPatches(PatchResult& result) {
     Module game;
     if (!FindGame(game)) {
         hm::Logf("resolution: eboot.bin is not in the module list");
-        return;
+        return false;
     }
     const GameBuild* const build = FindBuild(kResolutionBuilds, kResolutionBuildCount, game.image);
     if (build == nullptr) {
         hm::Logf("resolution: no patch for this build of the game");
-        return;
+        return false;
     }
     LiveMemory memory;
-    const PatchResult result = ApplyPatches(*build, game.image, memory);
+    result = ApplyPatches(*build, game.image, memory);
     hm::Logf("resolution: %s, result %d (0 = applied)", build->label, static_cast<int>(result));
+    return true;
 }
 
 bool HaveResolutionPatches() {

@@ -31,18 +31,17 @@ on the left Move to run (left stick fully forward plus L1). Waving or swinging t
 heading both go where you look. A harder real push on the DualShock stick wins. Assumed, not checked in the game: the
 left stick's forward axis is how Hitman 3 VR moves you, and the DualShock stick Y byte is 0 at the top.
 
-## Higher resolution (not working yet)
+## Higher resolution
 
-The plugin can patch the game's code at load time, but no address for Hitman 3's render resolution is known yet
-(`src/core/resolution_table.hpp` is empty, and no public patch for the game was found). To find it, the plugin saves
-the game's loaded code once:
+For **CUSA18201 01.13** the plugin raises the headset render scale when the game loads it: 1.4 to 1.6 on a PS4, 2.0 to
+2.2 on a PS4 Pro (`src/core/resolution_table.hpp`; both new numbers are untuned, and **not yet seen on a console**).
+Popup `[20]` says whether it was applied. A PSVR1 panel is 960x1080 per eye, so this can only make the picture cleaner,
+and it costs frame rate.
 
-1. Start the game with the plugin, go into VR and wait for popup `[18]`, then popup `[19]` (without VR it starts after
-   3 minutes).
-2. Fetch the folder `/data/GoldHEN/hitman3_dump` by FTP, zip it, and send it.
-
-Delete the folder to save it again (also after a save that did not finish; it is not retried by itself). Do not put it in a public repository: it is the game's own code. A PSVR1 panel is
-960x1080 per eye, so a higher render resolution can only make the picture cleaner, and it costs frame rate.
+For any other version the plugin changes nothing and instead saves the game's loaded code once, to find the address:
+it starts a minute after VR (or after 3 minutes without), popup `[19]` says when
+`/data/GoldHEN/hitman3_dump` is complete. Delete the folder to save it again (also after a save that did not finish;
+it is not retried by itself). Do not put it in a public repository: it is the game's own code.
 
 ## Build without installing anything: GitHub Actions
 
