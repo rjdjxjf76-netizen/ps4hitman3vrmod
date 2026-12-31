@@ -15,8 +15,9 @@ namespace hm {
 
 inline constexpr float kOriginalScalePs4 = 1.4f;
 inline constexpr float kOriginalScalePro = 2.0f;
-inline constexpr float kPatchedScalePs4 = 1.6f;  // UNTUNED: about 31% more pixels than 1.4
-inline constexpr float kPatchedScalePro = 2.2f;  // UNTUNED: about 21% more pixels than 2.0
+// 2.83 gives 1904x2144 per view when four views are drawn: the pixel count of one PSVR2 eye (2000x2040).
+inline constexpr float kPatchedScalePs4 = 2.83f;  // UNTUNED: about 4 times the pixels of 1.4
+inline constexpr float kPatchedScalePro = 2.83f;  // UNTUNED: about 2 times the pixels of 2.0
 
 // CUSA18201 01.13, read from that build's loaded code (hitman3_dump, 2026-12-30; address 0x1FE88F8 with the game at
 // 0x400000). The bytes are the little-endian floats named above.
@@ -24,7 +25,7 @@ inline constexpr BytePatch kPatchesCusa18201v0113[] = {
     {0x1BE88F8,
      8,
      {0x33, 0x33, 0xB3, 0x3F, 0x00, 0x00, 0x00, 0x40},
-     {0xCD, 0xCC, 0xCC, 0x3F, 0xCD, 0xCC, 0x0C, 0x40}},
+     {0xB8, 0x1E, 0x35, 0x40, 0xB8, 0x1E, 0x35, 0x40}},
 };
 
 inline constexpr GameBuild kResolutionBuilds[] = {
