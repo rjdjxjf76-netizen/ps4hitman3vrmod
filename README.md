@@ -33,11 +33,10 @@ left stick's forward axis is how Hitman 3 VR moves you, and the DualShock stick 
 
 ## Higher resolution
 
-For **CUSA18201 01.13** the plugin sets the headset render scale to 2.83 (stock: 1.4 on a PS4, 2.0 on a PS4 Pro), so
-each drawn view is about 1904x2144, the pixel count of one PSVR2 eye (`src/core/resolution_table.hpp`). That is about 4
-times the pixels on a PS4 and 2 times on a Pro. **Not yet seen on a console**, and a crash or heavy stutter is likely,
-above all on a PS4; the milder values (1.6 / 2.2) are in commit `ee72a61`. A PSVR1 panel is 960x1080 per eye, so it
-cannot show PSVR2 detail. Popup `[20]` says whether the patch was applied.
+For **CUSA18201 01.13** the plugin sets the headset render scale to 1.5 on a PS4 (stock 1.4) and 2.1 on a PS4 Pro
+(stock 2.0), about 14% and 11% more pixels (`src/core/resolution_table.hpp`). These are small steps picked to avoid
+stutter, but no frame rate has been measured and it is **not yet seen on a console**. A PSVR1 panel is 960x1080 per
+eye. Popup `[20]` says whether the patch was applied and which build is installed.
 
 For any other version the plugin changes nothing and instead saves the game's loaded code once, to find the address:
 it starts a minute after VR (or after 3 minutes without), popup `[19]` says when

@@ -417,7 +417,7 @@ bool Load() {
     hm::PatchResult patch = hm::PatchResult::NothingToDo;
     if (hm::orbis::ApplyResolutionPatches(patch)) {
         if (patch == hm::PatchResult::Applied) {
-            hm::orbis::Notify("hitman3_move [20]: PSVR2-size headset resolution applied");
+            hm::orbis::Notify("hitman3_move [20]: headset resolution applied (build-24)");
         } else {
             char text[96];
             std::snprintf(text, sizeof(text), "hitman3_move [20]: resolution NOT changed (reason %d)",
